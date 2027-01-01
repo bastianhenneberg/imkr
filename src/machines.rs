@@ -745,6 +745,20 @@ pub fn names_around(id: &str) -> (String, Vec<String>) {
     (own.unwrap_or_default(), others)
 }
 
+/// The name the user at the machine reached as `host` goes by: that host name,
+/// or none if another machine is called that. Not the register's name for the
+/// id it answers with: the id is its own word, and with another machine's it
+/// would speak for the user there.
+pub fn user_name_of(host: &str) -> Option<&str> {
+    let id = host_ids().remove(host).unwrap_or_default().id;
+    let same = |name: &str| name.trim().eq_ignore_ascii_case(host.trim());
+    let another = same(&crate::protocol::machine_name())
+        || register()
+            .iter()
+            .any(|e| !e.id.is_empty() && e.id != id && same(&e.name));
+    (!another).then_some(host)
+}
+
 /// What a host name here stands for.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostId {

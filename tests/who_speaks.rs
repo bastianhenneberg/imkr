@@ -2,7 +2,9 @@
 //! world of its own, with a stand-in `ssh` for the other machine. Nothing
 //! reaches the desktop, and the server is stopped by its process.
 
+use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -48,6 +50,9 @@ impl World {
             { "name": "bob", "id": BOB, "at": 1 },
             { "name": "laptop", "id": "c".repeat(32), "at": 1 },
         ]);
+        // What `far` answered last: the id of `laptop`, as its own.
+        let ids = serde_json::json!({ "far": { "id": "c".repeat(32) } });
+        std::fs::write(dir.join("state/imkr/machines/ids.json"), ids.to_string()).unwrap();
         let register_file = dir.join("state/imkr/machines/register.json");
         std::fs::write(register_file, register.to_string()).unwrap();
         for tool in ["notify-send", "ssh"] {
@@ -65,7 +70,7 @@ impl World {
             .arg("server")
             .envs(env.iter().copied())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(std::fs::File::create(dir.join("log")).unwrap())
             .spawn()
             .unwrap();
         let world = World { dir, server };
@@ -85,6 +90,29 @@ impl World {
             .unwrap();
         assert!(out.status.success(), "{args:?}: {out:?}");
         String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+}
+
+impl World {
+    /// Puts messages for pane 0 (session, text, sender) into the outbox the
+    /// other machine answers with.
+    fn hold(&self, messages: &[(Option<&str>, &str, &str)]) {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let held: Vec<_> = messages
+            .iter()
+            .map(|(session, text, from)| {
+                serde_json::json!({
+                    "machine": "here", "session": session, "who": "0",
+                    "text": text, "from": from, "at": at,
+                })
+            })
+            .collect();
+        let part = self.dir.join("outbox.part");
+        std::fs::write(&part, serde_json::to_string(&held).unwrap()).unwrap();
+        std::fs::rename(&part, self.dir.join("outbox")).unwrap();
     }
 }
 
@@ -143,4 +171,81 @@ fn a_pane_of_a_session_started_through_the_gate_is_no_user() {
     let said = std::fs::read_to_string(said).unwrap();
     assert!(said.starts_with("[]\n"), "{said}");
     assert!(said.contains("this is a pane, not the user"), "{said}");
+}
+
+/// #2076: what another machine held for this one was delivered in the name
+/// of whoever it said, the user here too.
+#[test]
+fn an_outbox_elsewhere_speaks_for_its_own_user_only() {
+    let world = World::new("outbox", &[]);
+    world.hold(&[
+        (None, "one", "the user at laptop"),
+        (None, "two", "the user at here"),
+        (None, "three", "the user at far"),
+        (None, "four", "claude@far:x/0"),
+    ]);
+    let mut log = String::new();
+    until("the last message is here", || {
+        log = world.imkr(&["mail"]);
+        log.contains("four")
+    });
+    for (text, from) in [("one", "the user at laptop"), ("two", "the user at here")] {
+        let refused = format!("{from} was refused at pane 0, not delivered: far held it");
+        let lines: Vec<_> = log.lines().filter(|l| l.ends_with(text)).collect();
+        assert!(
+            matches!(lines[..], [line] if line.contains(&refused)),
+            "{log}"
+        );
+    }
+    for delivered in [
+        "the user at far (for pane 0)  three",
+        "claude@far:x/0 (for pane 0)  four",
+    ] {
+        assert!(log.contains(delivered), "{log}");
+    }
+}
+
+/// After an install sessions run on with the older imkr until they are
+/// updated. One hangs up on the note it does not know: the message is
+/// refused all the same, and what comes after it still arrives.
+#[test]
+fn a_session_too_old_for_the_note_still_does_not_get_the_message() {
+    let world = World::new("old", &[]);
+    let dir = world.dir.join("run/imkr");
+    std::fs::create_dir_all(&dir).unwrap();
+    // Reads what it is asked and hangs up, as an older server does with a
+    // request it cannot read.
+    let old = UnixListener::bind(dir.join("old.sock")).unwrap();
+    old.set_nonblocking(true).unwrap();
+    world.hold(&[
+        (Some("old"), "one", "the user at laptop"),
+        (Some("old"), "two", "claude@far:x/0"),
+        (None, "three", "claude@far:x/0"),
+    ]);
+    let mut asked = Vec::new();
+    until("the last message is here", || {
+        while let Ok((mut stream, _)) = old.accept() {
+            stream.set_nonblocking(false).unwrap();
+            let mut part = [0; 4096];
+            let n = stream.read(&mut part).unwrap();
+            asked.push(String::from_utf8_lossy(&part[..n]).into_owned());
+        }
+        world.imkr(&["mail"]).contains("three")
+    });
+    let of = |cmd: &str| -> Vec<&String> {
+        let cmd = format!("\"cmd\":\"{cmd}\"");
+        asked.iter().filter(|a| a.contains(&cmd)).collect()
+    };
+    let (notes, messages) = (of("not-taken"), of("message"));
+    assert!(
+        matches!(notes[..], [one] if one.contains("the user at laptop")),
+        "{asked:?}"
+    );
+    assert!(
+        matches!(messages[..], [two] if two.contains("claude@far:x/0")),
+        "{asked:?}"
+    );
+    assert!(!world.imkr(&["mail"]).contains("the user at laptop"));
+    let log = std::fs::read_to_string(world.dir.join("log")).unwrap();
+    assert!(log.contains("its session could not note it"), "{log}");
 }

@@ -2026,8 +2026,18 @@ pub fn take_outbox(machine: &str) -> Vec<OutboxMessage> {
     taken
 }
 
+/// Why a message that `host` held for this machine is not delivered: its
+/// outbox is its own word, and that goes for its own user only, who is
+/// called `name` here (#2076).
+fn not_from_there(from: &str, host: &str, name: Option<&str>) -> Option<String> {
+    let allowed = !crate::cli::claims_the_user(from)
+        || name.is_some_and(|name| from == format!("the user at {name}"));
+    (!allowed).then(|| format!("not delivered: {host} held it, which speaks for its own user only"))
+}
+
 /// Picks up what `host` holds for this machine (`imkr outbox take` there)
-/// and delivers it here, as `imkr msg` would have. Says what came.
+/// and delivers it here, as `imkr msg` would have. Says what came. A
+/// message in the name of a user who is not there is only noted, with why.
 pub fn fetch_outbox(host: &str) -> Vec<String> {
     let here = crate::protocol::machine_name();
     let Ok(text) = remote_output(host, &["outbox", "take", &here], "") else {
@@ -2036,24 +2046,43 @@ pub fn fetch_outbox(host: &str) -> Vec<String> {
     };
     let messages: Vec<OutboxMessage> = serde_json::from_str(&text).unwrap_or_default();
     let mut done = Vec::new();
+    if messages.is_empty() {
+        return done;
+    }
+    let name = crate::machines::user_name_of(host);
     for message in messages {
         let socket = match &message.session {
             Some(name) => crate::protocol::session_socket(name),
             None => socket_path(),
         };
-        let delivered = socket.and_then(|socket| {
-            request_at(
-                &socket,
-                Request::Message {
-                    to: message.who.clone(),
-                    text: message.text.clone(),
-                    from: message.from.clone(),
-                },
-            )
-        });
-        match delivered {
-            Ok(_) => done.push(format!("message from {} to {}", message.from, message.who)),
-            Err(e) => eprintln!("outbox from {host}: not delivered: {e:#}"),
+        let refused = not_from_there(&message.from, host, name);
+        let (to, text, from) = (
+            message.who.clone(),
+            message.text.clone(),
+            message.from.clone(),
+        );
+        let request = match refused.clone() {
+            Some(why) => Request::NotTaken {
+                to,
+                text,
+                from,
+                why,
+            },
+            None => Request::Message { to, text, from },
+        };
+        let delivered = socket.and_then(|socket| request_at(&socket, request));
+        match (delivered, refused) {
+            (Ok(_), None) => {
+                done.push(format!("message from {} to {}", message.from, message.who));
+            }
+            (Ok(_), Some(_)) => {}
+            (Err(e), None) => eprintln!("outbox from {host}: not delivered: {e:#}"),
+            // A session still on an older imkr hangs up on the note. The
+            // message stays refused.
+            (Err(e), Some(why)) => {
+                let to = &message.who;
+                eprintln!("outbox: message for {to:?} {why}; its session could not note it: {e:#}");
+            }
         }
     }
     done
@@ -2822,6 +2851,25 @@ mod tests {
         assert!(reply.is_err());
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
         drop(listener);
+    }
+
+    /// #2076: any machine asked could write as the user of any other.
+    #[test]
+    fn an_outbox_speaks_for_its_own_machines_user_only() {
+        let refused = |from| not_from_there(from, "bob", Some("bob")).is_some();
+        for from in [
+            "the user at laptop",
+            "the user at Bob",
+            "the user at bob ",
+            "The user on pixel",
+            "\u{200b}the user",
+        ] {
+            assert!(refused(from), "{from:?}");
+        }
+        for from in ["the user at bob", "claude@bob:x/0", "claude@carol:x/0"] {
+            assert!(!refused(from), "{from:?}");
+        }
+        assert!(not_from_there("the user at bob", "bob", None).is_some());
     }
 
     /// #2069: a machine cut off at the deadline may have done it.

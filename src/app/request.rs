@@ -563,6 +563,17 @@ impl App {
                 text,
                 why,
             } => self.overdue(pane, &to, &text, &why),
+            Request::NotTaken {
+                to,
+                text,
+                from,
+                why,
+            } => {
+                let pane = self.addressee(&to)?;
+                let what = protocol::MailWhat::Refused;
+                self.note_what(pane, &from, false, &text, what, Some(&why));
+                Ok(serde_json::json!({ "pane": pane }))
+            }
             Request::Mail { who } => {
                 let pane = who.as_deref().map(|who| self.addressee(who)).transpose()?;
                 self.mail_state(pane)

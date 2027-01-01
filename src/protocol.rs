@@ -973,6 +973,16 @@ pub enum Request {
     /// `screen::Grant`, which the asking command reads. `what` is `see`
     /// or `drive`.
     ScreenAsk { who: String, what: String },
+    /// Notes a message for pane `to` that was not taken, and why: another
+    /// machine held it in the name of a user it does not speak for. A
+    /// request of its own, as an older server would deliver a `Message`
+    /// whatever else it carried.
+    NotTaken {
+        to: String,
+        text: String,
+        from: String,
+        why: String,
+    },
 }
 
 /// Where `Request::Split` puts the new pane.
