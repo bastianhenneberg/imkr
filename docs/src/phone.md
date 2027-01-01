@@ -575,7 +575,9 @@ New rows come as they are written, and the view stays at the end; scrolled up it
 gets what was said before as you go, and the arrow leads back to the end. A look at the terminal
 changes neither the place nor what you unfolded. The field and the keys below type into the pane as
 ever, except while the agent waits for an answer or the conversation is not up to date: its dialog
-shows in the terminal only, and a key must not answer what you do not see. The machine holds to
+shows in the terminal only, and a key must not answer what you do not see. Two seconds after the agent
+is back at its input line they work again, also where no hook tells that the question is over, as after
+`Esc`. The machine holds to
 that too: should a dialog come up just as you type in the conversation, it types nothing and the app
 says so. The same where it does not see the agent's input line: a pane of a few rows can hide a
 dialog, and of agents other than Claude Code and Codex (pi, aider, opencode, Gemini) imkr knows neither

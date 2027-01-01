@@ -127,6 +127,8 @@ while True:
                 turn(text)
             elif ch >= ' ':
                 buf += ch
+            elif ch == '\x1b' and asks_for:
+                asks_for = None  # No hook tells of it, as with Claude Code.
         draw()
 '''
 
@@ -324,10 +326,20 @@ def run(binary):
             check('without a transcript there is what the screen shows',
                   mute and shown['source'] == 'screen' and shown['entries'] == [], shown)
 
+            # Esc ends a question and no hook says so.
+            session, pane = start_mute.split('/')
+            until(lambda: 'something else on' in cli('-s', session, 'read', '--pane', pane).stdout, 10)
+            tell(start_mute, 'ASK about six')
+            asked = until(lambda: talk(start_mute).get('state') == 'blocked', 10)
+            cli('-s', session, 'send', '--for-the-user', '--pane', pane, '--key', 'esc')
+            check('a question ended with Esc waits no more', asked
+                  and until(lambda: talk(start_mute).get('state') == 'idle', 10), talk(start_mute))
+            typed = cli('-s', session, 'send', '--for-the-user', '--no-dialog', '--pane', pane, '--key', 'end')
+            check('and a key from its conversation goes there again', typed.returncode == 0, typed.stderr)
+
             # Codex: its hook names the file before anything stands in it.
             rollout = root / 'rollout.jsonl'
             rollout.touch()
-            session, pane = start_mute.split('/')
             cli('-s', session, 'status', 'working', '--pane', pane, stdin=json.dumps({
                 'hook_event_name': 'SessionStart', 'session_id': 'x', 'transcript_path': str(rollout)}))
             until(lambda: talk(start_mute).get('source') == 'transcript', 5)

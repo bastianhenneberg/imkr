@@ -363,8 +363,19 @@ pub fn asks_for_rights(screen: &crate::term::Parser) -> Option<&'static str> {
 /// (`extra_agents`) can be a renamed `claude`, so only an agent imkr knows to
 /// be another is left out.
 pub fn in_dialog(agent: Option<&str>, screen: &crate::term::Parser) -> bool {
-    let another = agent.is_some_and(|name| name != "claude" && AGENTS.contains(&name));
-    codex_dialog(screen).is_some() || codex_picks(screen) || (!another && claude_picks(screen))
+    codex_dialog(screen).is_some()
+        || codex_picks(screen)
+        || (may_be_claude(agent) && claude_picks(screen))
+}
+
+fn may_be_claude(agent: Option<&str>) -> bool {
+    agent.is_none_or(|name| name == "claude" || !AGENTS.contains(&name))
+}
+
+/// Whether `in_dialog` knows the dialogs of `agent`, so that none found
+/// means that none is there.
+pub fn dialogs_known(agent: Option<&str>) -> bool {
+    agent == Some("codex") || may_be_claude(agent)
 }
 
 /// Codex 0.175's lists, `Implement this plan?` among them. Its hooks say that
