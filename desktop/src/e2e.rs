@@ -1,8 +1,8 @@
 //! The window on a real imkr server, in a world of its own: no session,
 //! file or desktop of the user is within its reach.
 //!
-//! Needs `imkr` built before: `cargo build` in the folder above, or its path
-//! in `IMKR_DESKTOP_TEST_IMKR`.
+//! Needs `imkr` built before: `cargo build` in the folder above, also into
+//! `CARGO_TARGET_DIR`, or its path in `IMKR_DESKTOP_TEST_IMKR`.
 
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -26,10 +26,13 @@ use crate::{FIRST_ROOM, client};
 const IMKR: &str = "IMKR_DESKTOP_TEST_IMKR";
 
 fn built_imkr() -> PathBuf {
-    let imkr = std::env::var_os(IMKR).map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/debug/imkr"),
-        PathBuf::from,
-    );
+    let built = |target: PathBuf| target.join("debug/imkr");
+    let imkr = std::env::var_os(IMKR).map(PathBuf::from).or_else(|| {
+        let target = std::env::var_os("CARGO_TARGET_DIR")?;
+        Some(built(target.into())).filter(|imkr| imkr.is_file())
+    });
+    let imkr =
+        imkr.unwrap_or_else(|| built(Path::new(env!("CARGO_MANIFEST_DIR")).join("../target")));
     assert!(imkr.is_file(), "build imkr first: no {}", imkr.display());
     imkr.canonicalize().unwrap()
 }
@@ -288,8 +291,11 @@ fn shows_a_session(cx: &mut TestAppContext) {
         cols.is_some_and(|cols| cols > 10 && cols < narrow)
     });
 
-    // A paste is typed in and waits for Enter, whatever is in it.
+    // A paste says where it ends, and nothing in it can say so before. A
+    // program that asks for that shows it; macOS's bash does not ask.
     user.clears();
+    user.types("printf '\\033[?2004h'; cat -v");
+    user.sees("cat", |user| user.text().contains("cat -v"));
     let paste = "echo one\necho two\x1b[201~\recho three";
     let item = ClipboardItem::new_string(paste.to_owned());
     user.cx.write_to_clipboard(item);
@@ -299,14 +305,11 @@ fn shows_a_session(cx: &mut TestAppContext) {
         ..Modifiers::default()
     };
     user.press("v", None, held);
-    user.reads("echo three");
-    let lines = |text: &str| text.lines().count();
-    std::thread::sleep(Duration::from_millis(300));
-    user.cx.run_until_parked();
+    user.reads("echo three^[[201~");
     let text = user.text();
-    assert!(text.contains("echo one"), "{text}");
-    assert_eq!(text.matches("one").count(), 1, "it ran:\n{text}");
-    assert!(lines(&text) > 1);
+    assert!(text.contains("^[[200~echo one"), "{text}");
+    assert!(text.contains("echo two[201~"), "{text}");
+    assert_eq!(text.matches("^[[201~").count(), 1, "{text}");
     user.press("c", None, Modifiers::control());
 
     // Marked with the mouse, text is on the clipboard. On a screen of other
