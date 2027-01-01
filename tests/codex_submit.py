@@ -273,11 +273,13 @@ trust_level = "trusted"
         cli(sessions[2], 'send', '--pane', '0', 'MARKER_APPROVAL')
         until(lambda: json.loads(cli(sessions[2], 'explain', '--pane', '0', '--json'))['state']
               == 'blocked', 'real approval dialog')
-        before = len(requests)
+        # Codex asks for a title by itself, without tools, when it likes.
+        turns = lambda: sum(bool(request.get('tools')) for request in requests)
+        before = turns()
         cli(sessions[0], 'msg', sessions[2] + '/0', 'MARKER_APPROVAL_HELD')
         cli(sessions[2], 'update')
         time.sleep(3)
-        assert len(requests) == before, 'approval was answered'
+        assert turns() == before, 'approval was answered'
         assert not received['MARKER_APPROVAL_HELD'], received
         (root / 'approval.txt').write_text(screen(sessions[2]))
         (root / 'approval-mail.json').write_text(cli(sessions[2], 'mail', '--json'))
