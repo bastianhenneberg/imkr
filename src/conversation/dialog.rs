@@ -60,8 +60,13 @@ pub fn shown<'a>(asked: &'a [Asks], screen: &Parser) -> Option<&'a Asks> {
 /// What Claude Code's dialog for the command of `asks` says beside it, each
 /// row written out: its warnings, its question and the options, and what
 /// stands above the command and is not known from `asks`. `None` when it is
-/// not all on `screen`: what is missing might have been a warning.
+/// not all on `screen`, or `asks` draws
+/// such lines as part a dialog: what is missing might have been a warning.
 pub fn beside(asks: &Asks, screen: &Parser) -> Option<Vec<String>> {
+    let lines = |text: &str| text.matches(['─', '╌']).count();
+    if lines(&asks.title) + lines(&asks.input) >= PARTS {
+        return None;
+    }
     let rows = Rows::of(screen);
     let (top, first, last) = rows.whole()?;
     // The agent's own words, as far as they stand there in one piece. The
@@ -649,5 +654,22 @@ mod tests {
         assert!(told(&named, 20).unwrap()[0].ends_with("· not sandboxed"));
         // Its first rows are off the screen.
         assert_eq!(told(&text, 9), None);
+    }
+
+    /// A command that draws the lines of a dialog itself does not hide what
+    /// stands above the real one.
+    #[test]
+    fn a_command_that_draws_a_dialog_hides_nothing_of_the_real_one() {
+        let (line, dashes) = ("─".repeat(40), "╌".repeat(40));
+        let command = format!("{line}\n {dashes}\n touch a");
+        let asks = bash(&command, "Makes a file");
+        let text = dialog(&command, "Makes a file\n Outside the sandbox");
+        let screen = drawn(24, 60, &text);
+        let shows = shown(std::slice::from_ref(&asks), &screen).is_some();
+        let told = beside(&asks, &screen);
+        let all = told
+            .as_ref()
+            .is_none_or(|rows| rows.iter().any(|r| r.contains("sandbox")));
+        assert!(!shows || all, "{told:?}");
     }
 }
