@@ -13,6 +13,8 @@
   address, one in your home network included, what your agents ask, your recordings and the API key
   went out readable. Such an address stays in the config, but nothing is sent there: a running session
   and `imkr settings check` name its line. Use `https://` or the machine's 100.x address.
+- A mistake in the config kept a running `imkr remote` from following the VPN or a changed
+  `remote_listen`. Now only one in the lines that say where to serve does.
 - `imkr spawn --host` and `imkr msg` say so when it is not known whether the bee started or the message
   arrived (#2069): the other machine took too long or never stopped printing. A review bee's start used
   to fail with "imkr there may be too old".
