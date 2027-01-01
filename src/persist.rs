@@ -658,6 +658,18 @@ pub struct HiveMachine {
     pub sessions: BTreeMap<String, HiveSession>,
 }
 
+impl HiveMachine {
+    /// Whether `other`, of another hive, is the same machine: by the ids, by
+    /// the names where one is from before ids.
+    fn is_same(&self, other: &Self) -> bool {
+        if self.id.is_empty() || other.id.is_empty() {
+            self.hostname == other.hostname
+        } else {
+            self.id == other.id
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HiveSession {
     /// When it was saved, in seconds since 1970.
@@ -1205,29 +1217,44 @@ pub fn shared_hives() -> BTreeMap<String, Hive> {
 /// Takes in hives from another machine, each only if it is newer than the
 /// one here of that name. Returns the names taken.
 ///
-/// Their sessions stay started for the panes that `may` allows, and for
-/// nobody else: brought back here, that pane would get their reports.
+/// Their sessions stay started for the panes that `may` allows, else only for
+/// the one this machine has noted itself, in the session or in the hive that
+/// is replaced: brought back here, that pane gets their reports.
 pub fn import_hives(
     hives: BTreeMap<String, Hive>,
     may: impl Fn(&str) -> bool,
 ) -> Result<Vec<String>> {
     let mut taken = Vec::new();
+    // Asked for once it is needed: the sessions have to answer.
+    let own = std::cell::LazyCell::new(crate::client::started_for_whom);
     for (name, mut hive) in hives {
         // In any spelling: on macOS it is the same file.
         if name.eq_ignore_ascii_case(LAST) {
             continue;
         }
-        let newer = match load_hive(&name)? {
-            Some(here) => hive_time(&hive) > hive_time(&here),
-            None => true,
-        };
+        let before = load_hive(&name)?;
+        let newer = before
+            .as_ref()
+            .is_none_or(|before| hive_time(&hive) > hive_time(before));
         if newer {
-            let others = hive.machines.iter_mut().map(|m| &mut m.sessions);
-            for sessions in std::iter::once(&mut hive.sessions).chain(others) {
-                for session in sessions.values_mut() {
-                    session.layout.by = session.layout.by.take().filter(|by| may(by));
+            let before = before.map_or_default(crate::client::hive_machines);
+            let mut machines = crate::client::hive_machines(hive.clone());
+            for machine in &mut machines {
+                let is_here = crate::client::is_this_machine(machine);
+                let replaced = before.iter().find(|b| b.is_same(machine));
+                for (session, saved) in &mut machine.sessions {
+                    let noted_here = |by: &str| {
+                        is_here && own.get(session).is_some_and(|own| own == by)
+                            || replaced
+                                .and_then(|before| before.sessions.get(session)?.layout.by.as_ref())
+                                .is_some_and(|before| before == by)
+                    };
+                    let by = saved.layout.by.take();
+                    saved.layout.by = by.filter(|by| may(by) || noted_here(by));
                 }
             }
+            hive.sessions = machines.remove(0).sessions;
+            hive.machines = machines;
             write_hive(&name, &hive)?;
             taken.push(name);
         }

@@ -1478,6 +1478,88 @@ fn a_hive_keeps_its_keepers_on_a_new_machine() {
     assert!(saved.contains("laptop:x/1"), "{saved}");
 }
 
+/// A hive spans machines: saved on another one, it came back here without the
+/// keepers of this machine's own bees, and restored they were nobody's.
+#[test]
+fn a_hive_saved_elsewhere_keeps_the_keepers_here() {
+    let layout = |by: &str| {
+        let layout = serde_json::json!({
+            "version": 1, "active": 1, "workspaces": {}, "panes": {}, "by": by,
+        });
+        serde_json::json!({ "saved_at": 1, "layout": layout })
+    };
+    let hive = |id: &str, at: u64, default: &str, closed: &str, there: &str| {
+        let mut hive = serde_json::json!({
+            "machine": "bob", "machine_id": BOB, "sessions": {},
+            "machines": [
+                {
+                    "name": "here", "hostname": "here", "id": id,
+                    "sessions": {
+                        "default": layout(default), "closed": layout(closed),
+                        "unknown": layout("here:k/0"),
+                    },
+                },
+                {
+                    "name": "laptop", "hostname": "laptop", "id": "c".repeat(32),
+                    "sessions": { "far": layout(there), "default": layout("here:k/0") },
+                },
+            ],
+        });
+        hive["machines"][0]["sessions"]["default"]["saved_at"] = at.into();
+        hive
+    };
+    let world = World::with("spans", &[], |dir| {
+        let saves = dir.join("state/imkr/saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        let last = serde_json::json!({
+            "machine": "here", "sessions": { "closed": layout("here:k/1") },
+        });
+        std::fs::write(saves.join("last.json"), last.to_string()).unwrap();
+    });
+    world.imkr(&["set-parent", "here:k/0"]);
+    let own: serde_json::Value = serde_json::from_str(&world.imkr(&["hive", "snapshot"])).unwrap();
+    let id = own["machine_id"].as_str().unwrap();
+    let file = world.dir.join("state/imkr/saves/spans.json");
+    let mut before = hive(id, 2, "here:k/0", "here:k/1", "laptop:k/0");
+    for (machine, session) in [(0, "unknown"), (1, "default")] {
+        before["machines"][machine]["sessions"][session]["layout"]["by"] = "here:k/9".into();
+    }
+    std::fs::write(&file, before.to_string()).unwrap();
+    for (at, default, closed, there, kept) in [
+        (
+            3,
+            "here:k/0",
+            "here:k/1",
+            "laptop:k/0",
+            [Some("here:k/0"), Some("here:k/1"), Some("laptop:k/0")],
+        ),
+        // Not for another pane than the one noted here.
+        (4, "here:k/5", "here:k/0", "laptop:k/5", [None; 3]),
+        // Noted in the sessions alone by now.
+        (
+            5,
+            "here:k/0",
+            "here:k/1",
+            "laptop:k/0",
+            [Some("here:k/0"), Some("here:k/1"), None],
+        ),
+    ] {
+        let new = serde_json::json!({ "spans": hive(id, at, default, closed, there) });
+        let out = world.gated_with(BOB, &["hive", "import"], &new.to_string());
+        assert!(out.status.success(), "{out:?}");
+        let taken: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        let by = |machine: usize, session: &str| {
+            let sessions = &taken["machines"][machine]["sessions"];
+            sessions[session]["layout"]["by"].as_str()
+        };
+        let has = [by(0, "default"), by(0, "closed"), by(1, "far")];
+        assert_eq!(has, kept, "{at}: {taken}");
+        // Another machine's session of the name of one here is not that one.
+        assert_eq!([by(0, "unknown"), by(1, "default")], [None; 2], "{taken}");
+    }
+}
+
 /// A hive of a paired machine names a third one, which bringing it back here
 /// connected to: by a name in the user's ssh config with this one's login.
 #[test]

@@ -1976,6 +1976,16 @@ pub fn pull_hives(host: &str) -> Result<Vec<String>> {
     crate::persist::import_hives(serde_json::from_str(&hives)?, may)
 }
 
+/// The sessions here, also those that can come back, that were started for a
+/// pane, and for which.
+pub fn started_for_whom() -> std::collections::BTreeMap<String, String> {
+    let sessions = local_sessions().into_iter();
+    sessions
+        .filter(|s| !s.by.is_empty())
+        .map(|s| (s.name, s.by))
+        .collect()
+}
+
 /// The machine id `host` answered with last, empty without one.
 fn id_of(host: &str) -> String {
     let mut ids = crate::machines::host_ids();
