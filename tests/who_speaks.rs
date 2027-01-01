@@ -1230,6 +1230,31 @@ fn a_renamed_machine_is_not_taken_out_in_any_spelling_of_its_old_name() {
     }
 }
 
+/// #2082: taken out by another spelling, its login by hand went unsaid, and
+/// one without an id went along without a word.
+#[test]
+fn what_another_spelling_takes_out_is_said() {
+    let carol = "e".repeat(32);
+    let key = format!("ssh-ed25519 {}", "A".repeat(68));
+    let world = World::with("by-hand", &[], |dir| {
+        let entries = serde_json::json!([
+            { "name": "Carol", "id": carol, "at": 1, "key": key },
+            { "name": "carol.", "id": "", "at": 1 },
+        ]);
+        known_here(dir, &entries, &[("carol", &carol)]);
+        std::fs::write(dir.join("authorized_keys"), format!("{key} carol\n")).unwrap();
+        // Only a machine with a key of its own keeps those of others.
+        let out = command(dir, env!("CARGO_BIN_EXE_imkr"))
+            .args(["hosts", "key"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    });
+    let said = world.imkr(&["hosts", "rm", "carol"]);
+    assert!(said.contains(&carol) && !said.contains("carol."), "{said}");
+    assert!(said.contains("by a line someone wrote"), "{said}");
+}
+
 /// A machine installed anew: with the name letter for letter both go.
 #[test]
 fn two_machines_of_one_name_are_taken_out_together() {

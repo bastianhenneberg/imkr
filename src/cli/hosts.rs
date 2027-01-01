@@ -170,7 +170,7 @@ fn remove_host(name: &str) -> Result<()> {
     if !meanings.is_empty() {
         let listed: Vec<String> = meanings
             .iter()
-            .map(|e| format!("{} {}", crate::plain::visible(&e.name), e.id))
+            .map(|e| format!("{} ({:?})", e.id, e.name))
             .collect();
         bail!(
             "which machine {name} means is not clear, as one has or had that name here: {}. Take \
@@ -207,15 +207,11 @@ fn remove_host(name: &str) -> Result<()> {
              once the register reaches them."
         );
     }
-    if crate::pairing::access()(
-        &crate::machines::host_ids()
-            .get(name)
-            .map_or_default(|h| h.id.clone()),
-        &crate::machines::register()
-            .iter()
-            .find(|e| e.name == name || e.id == name)
-            .map_or_default(|e| e.key.clone()),
-    ) == crate::pairing::Access::ByHand
+    let access = crate::pairing::access();
+    let went = |e: &crate::machines::Entry| registered.contains(&(e.name.clone(), e.id.clone()));
+    if crate::machines::register()
+        .iter()
+        .any(|e| went(e) && access(&e.id, &e.key) == crate::pairing::Access::ByHand)
     {
         println!(
             "Its key is also in ~/.ssh/authorized_keys by a line someone wrote: \

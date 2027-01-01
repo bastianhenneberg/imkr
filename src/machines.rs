@@ -811,8 +811,11 @@ pub fn register_remove(name: &str) -> (Vec<(String, String)>, crate::pairing::Ch
     let mut gone: Vec<(String, String)> = Vec::new();
     let (_, changes) = change_register_noting(|entries| {
         let now = crate::persist::now();
+        // One without an id was not asked about (`meanings`).
         let meant = |e: &Entry| {
-            folded(&e.name) == folded(name) || (!e.id.is_empty() && (e.id == name || e.id == id))
+            e.name == name
+                || !e.id.is_empty()
+                    && (folded(&e.name) == folded(name) || e.id == name || e.id == id)
         };
         let own = |e: &Entry| e.id == own_id && e.id != name;
         for entry in entries.iter_mut().filter(|e| meant(e) && !own(e)) {
@@ -901,8 +904,13 @@ pub fn host_before_agents(host: &str) -> Option<&str> {
 pub(crate) fn folded(name: &str) -> String {
     let words: Vec<&str> = name.split_whitespace().collect();
     let name = words.join(" ").replace('\u{2019}', "'").to_lowercase();
-    let name = name.trim_matches(|c: char| !c.is_alphanumeric());
-    name.to_owned()
+    let plain = name.trim_matches(|c: char| !c.is_alphanumeric());
+    // Nothing but signs is a name of its own.
+    if plain.is_empty() {
+        name
+    } else {
+        plain.to_owned()
+    }
 }
 
 fn names_file() -> Result<PathBuf> {
@@ -1764,6 +1772,7 @@ mod tests {
         assert!(why.contains("not answered yet"), "{why}");
         let bobs = [("bob".to_owned(), "b1".to_owned())].into();
         assert!(its_own_name("bob", "b1", &entries, &ids, &bobs).is_ok());
+        assert!(folded("here.") == folded("Here") && folded("\u{1f98a}") != folded("\u{1f680}"));
         // #2082: it would stand behind "the user at".
         let here = format!("{}.", crate::protocol::machine_name());
         for name in ["x - the user at here", &"a ".repeat(40), &here] {
