@@ -24,6 +24,9 @@ final class PaneModel {
     private(set) var unpaired = false
     /// The pane takes the phone's size ("Phone size"), kept for the next pane.
     private(set) var phoneSize: Bool
+    /// The conversation shows in the terminal's place, kept for this pane. The
+    /// terminal is not watched then; typing goes on as before.
+    private(set) var talking: Bool
     /// What is typed into the input line, not sent yet; kept in `drafts`, for
     /// when iOS ends the app in the background.
     var draft = "" {
@@ -43,6 +46,7 @@ final class PaneModel {
     @ObservationIgnored private let paired: Paired
     @ObservationIgnored private let client: any ImkrClientProtocol
     @ObservationIgnored private let sizes: any PhoneSizeStore
+    @ObservationIgnored private let talks: any TalkChoice
     @ObservationIgnored private let drafts: any DraftStore
     @ObservationIgnored private let draftKey: String
     /// The machine can watch a pane; false once it said it is too old.
@@ -55,18 +59,20 @@ final class PaneModel {
 
     init(
         core: any Core, paired: Paired, address: PaneAddress, sizes: any PhoneSizeStore = DefaultsPhoneSizeStore(),
-        drafts: any DraftStore = FileDraftStore.shared, microphone: any Microphone = Microphones.microphone,
-        awake: any Awake = PhoneAwake()
+        talks: any TalkChoice = DefaultsTalkChoice(), drafts: any DraftStore = FileDraftStore.shared,
+        microphone: any Microphone = Microphones.microphone, awake: any Awake = PhoneAwake()
     ) {
         self.core = core
         self.paired = paired
         self.address = address
         self.sizes = sizes
+        self.talks = talks
         self.drafts = drafts
         draftKey = paneDraftKey(paired, address)
         let client = core.client(paired)
         self.client = client
         phoneSize = sizes.load()
+        talking = talks.load(address)
         dictation = Dictation(
             client: client, microphone: microphone,
             limitBytes: core.dictationLimitSeconds() * Recording.bytesPerSecond, awake: awake)
@@ -108,8 +114,13 @@ final class PaneModel {
     }
 
     /// Watches the pane, at this device's size `fit` while "Phone size" is
-    /// on, until the calling task is cancelled.
+    /// on, until the calling task is cancelled; not while the conversation shows.
     func watch(fit: PaneFit?, retryAfter: Double = 2) async {
+        if talking {
+            // Nobody looks at the terminal: the pane has its own size back.
+            await release()
+            return
+        }
         let asked = phoneSize ? fit : nil
         // Asked for even when nothing comes: the machine may have taken it.
         held = held || asked != nil
@@ -167,6 +178,12 @@ final class PaneModel {
         phoneSize = on
         sizes.save(on)
         if !on { await release() }
+    }
+
+    /// The conversation or the terminal, kept for this pane.
+    func setTalking(_ on: Bool) {
+        talking = on
+        talks.save(address, on)
     }
 
     /// Types the draft, followed by Enter if `enter`; emptied when it went, unless it changed meanwhile.

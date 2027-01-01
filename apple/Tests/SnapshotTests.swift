@@ -454,6 +454,64 @@ struct SnapshotTests {
         }
     }
 
+    // MARK: - The conversation (Android: TalkScreenshotTest)
+
+    private func conversation(_ talk: Talk) -> some View {
+        pane(
+            "claude in fenster", paneScreen(""),
+            heading: PaneHeading(label: "claude in fenster", session: split, pane: 0),
+            state: PaneState(talk: TalkState(talk: talk)))
+    }
+
+    private func talked(_ rows: [TalkRow], state: AgentState = .idle, asks: TalkAsk? = nil) -> Talk {
+        Talk(number: 1, agent: "claude", state: state, offScreen: false, asks: asks, rows: rows, older: false)
+    }
+
+    @Test func aConversation() async throws {
+        try await shoot("talk") { conversation(talked(workedRows, state: .working)) }
+    }
+
+    @Test func aCommandThatWaitsForAYes() async throws {
+        try await shoot("talk_asks") { conversation(talked(workedRows, state: .blocked, asks: releaseAsk)) }
+    }
+
+    @Test func whatOnlyTheTerminalShows() async throws {
+        try await shoot("talk_waits") { conversation(talked(workedRows, state: .blocked)) }
+    }
+
+    @Test func aQuestionWithOptions() async throws {
+        try await shoot("talk_question") { conversation(talked(workedRows, state: .blocked, asks: colourAsk)) }
+    }
+
+    @Test func itsStepsOneByOne() async throws {
+        let refused = talkRow(
+            9, .steps(steps: [step(9, "git push", .refused)], files: 0, added: 0, removed: 0, failed: 0))
+        try await shoot("talk_steps") {
+            VStack(spacing: 14) {
+                ForEach([talkRow(0, .note(kind: .interrupted, text: "")), workedSteps, refused], id: \.id) { row in
+                    TalkRowView(row: row, unfolded: .constant(true), onOpen: { _ in })
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(Honey.background.color)
+        }
+    }
+
+    @Test func allOfAStep() async throws {
+        try await shoot("talk_step") {
+            TalkSheet(opened: Opened(order: 5, whole: wholeStep)).background(Honey.surface.color)
+        }
+    }
+
+    /// The largest text: nothing is cut off, the switch stays beside the windows.
+    @Test func aConversationInLargeText() async throws {
+        try await shoot("talk_large") {
+            conversation(talked(workedRows, state: .blocked, asks: releaseAsk))
+                .environment(\.dynamicTypeSize, .accessibility2)
+        }
+    }
+
     private func pane(
         _ title: String, _ screen: PaneScreen, zoom: PaneZoom = PaneZoom(), heading: PaneHeading? = nil,
         state: PaneState = PaneState(phoneSize: false), draft: String = ""

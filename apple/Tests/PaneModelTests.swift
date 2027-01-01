@@ -8,10 +8,33 @@ struct PaneModelTests {
     let core = FakeCore()
 
     let sizes = FakePhoneSizeStore()
+    let talks = FakeTalkChoice()
 
     func model() -> PaneModel {
         PaneModel(
-            core: core, paired: paired, address: address, sizes: sizes, drafts: FakeDraftStore(), awake: FakeAwake())
+            core: core, paired: paired, address: address, sizes: sizes, talks: talks, drafts: FakeDraftStore(),
+            awake: FakeAwake())
+    }
+
+    /// While the conversation shows the terminal is not watched and has its own size back; the choice is kept.
+    @Test func theConversationInTheTerminalsPlace() async {
+        let model = model()
+        #expect(!model.talking, "the terminal to begin with")
+        let fit = PaneFit(cols: 40, rows: 30)
+        let watching = Task { await model.watch(fit: fit, retryAfter: 0.01) }
+        #expect(await eventually { core.fits.get.count == 1 })
+        model.setTalking(true)
+        watching.cancel()
+        await watching.value
+        await model.watch(fit: fit)
+        #expect(core.fits.get.count == 1, "not watched")
+        #expect(core.client.released.get == [3])
+        #expect(self.model().talking, "kept for the pane")
+        model.draft = "go on"
+        await model.send()
+        #expect(core.client.sent.get.map(\.text) == ["go on"], "typed all the same")
+        model.setTalking(false)
+        #expect(!self.model().talking)
     }
 
     @Test func showsTheScreensAndTheMachinesWordsAtThisSize() async {

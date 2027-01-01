@@ -47,6 +47,7 @@ final class FakeCore: Core, @unchecked Sendable {
     let paneWatch = FakePaneWatch()
     /// The sizes panes were watched at.
     let fits = Locked<[PaneFit?]>([])
+    let talkFeed = FakeTalkFeed()
     let listener = FakeListener()
     /// The kinds and the event to come back after that each live connection was opened with.
     let listened = Locked<[([NoticeKind], UInt64?)]>([])
@@ -71,6 +72,10 @@ final class FakeCore: Core, @unchecked Sendable {
     func watchPane(_ paired: Paired, at address: PaneAddress, fit: PaneFit?) -> any PaneWatchProtocol {
         fits.update { $0.append(fit) }
         return paneWatch
+    }
+
+    func watchTalk(_ paired: Paired, at address: PaneAddress) -> any TalkFeed {
+        talkFeed
     }
 
     func listen(_ paired: Paired, kinds: [NoticeKind], after: UInt64?) -> any ListenerProtocol {
@@ -190,6 +195,24 @@ final class FakePaneWatch: PaneWatchProtocol, @unchecked Sendable {
 
     func next() throws -> PaneUpdate? { try feed.take() }
     func stop() { feed.stop() }
+}
+
+/// A conversation: what the test queues, and what was said before.
+final class FakeTalkFeed: TalkFeed, @unchecked Sendable {
+    let feed = Feed<TalkUpdate>()
+    /// The feeds that went on from this one.
+    let went = Locked<[FakeTalkFeed]>([])
+    let before = Locked<Result<Talk, ClientError>>(.failure(.TooOld))
+
+    func next() throws -> TalkUpdate? { try feed.take() }
+    func older() throws -> Talk { try before.get.get() }
+    func stop() { feed.stop() }
+
+    func goOn() -> any TalkFeed {
+        let next = FakeTalkFeed()
+        went.update { $0.append(next) }
+        return next
+    }
 }
 
 /// A client that records what was typed; what the tests do not use, an
@@ -337,9 +360,12 @@ final class FakeClient: ImkrClientProtocol, @unchecked Sendable {
         laters.update { $0.append((session, on)) }
         try laterResult.get.get()
     }
-    /// No screen of the app asks for an entry of a conversation yet.
+    /// The rows and steps asked for whole, and what the next one gives.
+    let entriesAsked = Locked<[UInt64]>([])
+    let entry = Locked<Result<TalkWhole, ClientError>>(.failure(.TooOld))
     func talkEntry(host: String?, session: String, pane: UInt64, order: UInt64) throws -> TalkWhole {
-        throw ClientError.TooOld
+        entriesAsked.update { $0.append(order) }
+        return try entry.get.get()
     }
     func setPush(target: PushTarget?, kinds: [NoticeKind]) throws -> [NoticeKind] { throw ClientError.TooOld }
     /// What was asked to close, of which session.
@@ -408,6 +434,20 @@ final class FakePhoneSizeStore: PhoneSizeStore, @unchecked Sendable {
 
     func load() -> Bool { stored.get }
     func save(_ on: Bool) { stored.set(on) }
+}
+
+/// The panes that show their conversation, kept in memory.
+final class FakeTalkChoice: TalkChoice, @unchecked Sendable {
+    let stored = Locked<[PaneAddress]>([])
+
+    func load(_ address: PaneAddress) -> Bool { stored.get.contains(address) }
+    func save(_ address: PaneAddress, _ talk: Bool) {
+        stored.update { stored in
+            stored.removeAll { $0 == address }
+            if talk { stored.append(address) }
+        }
+    }
+    func forgetAll() { stored.set([]) }
 }
 
 /// A machine state with `sessions` on the paired machine.

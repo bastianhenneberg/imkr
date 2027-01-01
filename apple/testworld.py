@@ -7,7 +7,9 @@ a session `spare` to close, a session `wins` of two windows, the first split in 
 a long link broken over full lines as Claude Code breaks one, redrawn at each size, and a
 session `sizes` whose pane says its size (`SIZE rows cols`) twice a second, and a session `notes`
 whose pane runs `cat` as an idle agent, so a note handed over is typed in, and a keeper `helm` with one
-answer kept; serves them with
+answer kept, and a session `talk` whose fake Claude Code writes a transcript as Claude Code does, 150 prompts
+long to begin with: each line typed to it is a turn (a step, then `CLOSING` and the line's last word),
+one with `ASK` in it waits for a yes to a command; serves them with
 `imkr remote` on loopback (the simulator shares the Mac's network), opens a pairing code and
 prints the link as `LINK <url>`. A new code replaces the last one, so a test that pairs again
 gets a fresh link from `LINKS <url>`: each GET there opens a new code and answers with its link.
@@ -139,6 +141,60 @@ print('This session belongs to another account.' if '--owner' in sys.argv else '
 for line in sys.stdin:
     print(line, end='', flush=True)
 '''
+# A fake Claude Code that keeps a transcript and reports its hooks as Claude Code does (tests/conversation.py
+# has the same, drawn in full): a line typed is a turn.
+TALKER = r'''
+import datetime, json, os, subprocess, sys, time
+imkr, transcript = sys.argv[1:]
+last, count = None, 0
+def row(kind, **fields):
+    global last, count
+    count += 1
+    at = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')
+    line = {'type': kind, 'uuid': f'row-{count}', 'parentUuid': last, 'timestamp': at, **fields}
+    last = line['uuid']
+    return json.dumps(line) + '\n'
+def write(*rows):
+    with open(transcript, 'a') as file:
+        file.write(''.join(rows))
+def prompt(text):
+    return row('user', origin={'kind': 'human'}, message={'content': text})
+def block(stop=None, **content):
+    return row('assistant', message={'id': f'message-{count}', 'model': 'claude-opus-5-5', 'stop_reason': stop,
+                                     'content': [content]})
+def dialog(command):
+    """As Claude Code draws it: imkr tells a command only when it stands in its dialog."""
+    w = os.get_terminal_size(1).columns
+    print('─' * w, ' Bash command', '╌' * w, f' {command}', '╌' * w,
+          ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', sep='\n', flush=True)
+def hook(state, event, **more):
+    told = dict(hook_event_name=event, session_id='talk', transcript_path=transcript, **more)
+    subprocess.run([imkr, 'status', state], input=json.dumps(told), capture_output=True, text=True)
+write(*(prompt(f'old prompt {n}') for n in range(150)))
+hook('idle', 'SessionStart')
+print('TALKER', flush=True)
+for line in sys.stdin:
+    text = line.strip()
+    if not text:
+        continue
+    write(prompt(text))
+    hook('working', 'UserPromptSubmit', prompt=text)
+    if 'ASK' in text:
+        tool = {'command': 'rm -r build', 'description': 'Clean up'}
+        write(block(type='tool_use', id='call-ask', name='Bash', input=tool))
+        dialog(tool['command'])
+        hook('blocked', 'PermissionRequest', tool_name='Bash', tool_input=tool)
+        continue
+    word = text.split()[-1]
+    call = f'call-{count}'
+    write(block(type='tool_use', id=call, name='Bash',
+                input={'command': 'make ' + word, 'description': 'Build ' + word}))
+    time.sleep(1)
+    write(row('user', toolUseResult={'stdout': 'built ' + word}, message={'content': [
+        {'type': 'tool_result', 'tool_use_id': call, 'content': 'built ' + word}]}))
+    write(block('end_turn', type='text', text=f'**CLOSING {word}**'))
+    hook('idle', 'Stop')
+'''
 alarms = []
 alarms_lock = threading.Lock()
 
@@ -268,6 +324,9 @@ try:
                  ('answer', 'add', '--q', 'How far is the map?', '## Half done\n\nThe tiles load, **zoom** is missing.')):
         r = cli('-s', 'helm', *args)
         assert r.returncode == 0, r.stderr
+    (root / 'talker').mkdir()
+    (root / 'talker/claude').write_text(TALKER)
+    start('talk', 'python3', str(root / 'talker/claude'), IMKR, str(root / 'talker/transcript.jsonl'))
     start('sizes', 'sh', '-c', 'while :; do printf "\\033[2J\\033[HSIZE %s" "$(stty size)"; sleep 0.5; done')
     remote = subprocess.Popen([IMKR, 'remote'], env=env, cwd=folder, stdin=subprocess.DEVNULL,
                               stdout=open(root / 'remote.out', 'w'),
@@ -295,6 +354,6 @@ finally:
         remote.terminate()
         remote.wait(timeout=5)
     # Through the world's own sockets (its XDG_RUNTIME_DIR is private): each session has its server.
-    for name in ('work', 'keep', 'spare', 'wins', 'links', 'sizes', 'notes', 'helm', *alarms):
+    for name in ('work', 'keep', 'spare', 'wins', 'links', 'sizes', 'notes', 'helm', 'talk', *alarms):
         cli('-s', name, 'kill-server')
     shutil.rmtree(folder, ignore_errors=True)

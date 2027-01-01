@@ -22,6 +22,9 @@ protocol Core: Sendable {
     /// at its first `next()`.
     func watchPane(_ paired: Paired, at address: PaneAddress, fit: PaneFit?) -> any PaneWatchProtocol
 
+    /// The conversation in a pane, followed live; it connects at its first `next()`.
+    func watchTalk(_ paired: Paired, at address: PaneAddress) -> any TalkFeed
+
     /// The live connection for notifications: `kinds` (a test always comes),
     /// from after the event `after` on, or from now; it connects at its first `next()`.
     func listen(_ paired: Paired, kinds: [NoticeKind], after: UInt64?) -> any ListenerProtocol
@@ -50,6 +53,10 @@ struct RustCore: Core {
 
     func watchPane(_ paired: Paired, at address: PaneAddress, fit: PaneFit?) -> any PaneWatchProtocol {
         PaneWatch(paired: paired, host: address.host, session: address.session, pane: address.pane, fit: fit)
+    }
+
+    func watchTalk(_ paired: Paired, at address: PaneAddress) -> any TalkFeed {
+        TalkWatch(paired: paired, host: address.host, session: address.session, pane: address.pane)
     }
 
     func listen(_ paired: Paired, kinds: [NoticeKind], after: UInt64?) -> any ListenerProtocol {
