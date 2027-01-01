@@ -100,6 +100,13 @@
   the app:** the machine the phone is paired with ignores this check while its imkr is older, one
   behind it types nothing and says it is too old. Scrolled up, a line says what waits. A link in an agent's
   words, here and in the answers, shows its address before it opens.
+- A command that Claude Code asks leave for can be allowed once or denied from the inbox
+  (`Ctrl+B i`, then Ctrl+Y or Ctrl+N), for agents of this session (#764). The keys are there only
+  while the whole command stands in the inbox and exactly its dialog is on the pane's screen;
+  whatever is typed in the pane goes first. `imkr mail` keeps who answered what, and whether the
+  agent took it. Run `imkr hooks --install` once more for it. Changed files, MCP tools, subagents
+  and Codex are answered in the terminal as before, and there is no way to allow anything over
+  the socket.
 - `GET /api/conversation` and `/api/conversation/live` take `brief=1` for the apps: without tool
   results and changed lines, at most 60 entries at once; `entry=N` gives one of them whole.
 - A Codex without hooks, started with `--no-alt-screen`, still counts as working while you have scrolled

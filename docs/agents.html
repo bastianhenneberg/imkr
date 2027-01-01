@@ -933,6 +933,43 @@ there; what its box has no room for is left out of the middle, with the number o
 <p>A transcript holds whatever the agent read, secrets included. Whoever may read a pane may read
 its conversation: your own account, your <a href="machines.html">paired machines</a> and your
 <a href="phone.html">paired phones</a>. It goes to them through ssh or the apps' TLS port like the pane does.</p>
+<h3 id="allowing-a-command-from-the-inbox">Allowing a command from the inbox</h3>
+<p>When Claude Code in a pane of this session asks whether it may run a command, <code>Ctrl+B i</code> shows the
+whole command, and two keys answer it: <strong>Ctrl+Y</strong> allows it once, <strong>Ctrl+N</strong> denies it. The dialog
+in the terminal stays as it is, and whoever answers first decides. This needs the hooks of this
+version: run <code>imkr hooks --install</code> once more, agents started after that use them.</p>
+<pre><code>╭ ◆ 2 api › claude ─────────────────────────────────╮
+│ may it use Bash, this once:                       │
+│ │ npm test -- --run                               │
+│ ended after 120 s                                 │
+│ the agent says: Runs the tests                    │
+│ › Ctrl+Y allow once · Ctrl+N deny · Enter go there│
+╰───────────────────────────────────────────────────╯
+</code></pre>
+<p>imkr never decides by itself, and a key answers only the one request that stands there:</p>
+<ul>
+<li>The command is there from end to end, each row behind a bar, with characters that would hide or
+  turn something around written out. What the agent says it is for is marked as its own words. If
+  the box has no room for all of it, or it was too long to keep, there are no keys.</li>
+<li>The dialog on the pane's screen is for exactly this command, checked again when the key is
+  pressed. Of two requests for the same command neither can be answered here.</li>
+<li>It has stood in the inbox for a second: a key meant for what was there before does nothing.</li>
+<li>Nothing went into the pane since it asked, by hand, by <code>imkr send</code> or from a phone. Then it is
+  being answered there.</li>
+</ul>
+<p>After the key imkr says <em>sent</em>. That the agent took the answer is known once its transcript notes
+it, as the terminal may have been faster. <code>imkr mail</code> keeps both, with the terminal the answer came
+from, the request and the command:</p>
+<pre><code>14:02  ⚿ pane 2: allow once sent, request 67ec221bd0ac9c6f, by the user at laptop: may it use Bash: `npm test -- --run` (Runs the tests)
+14:02  ⚿ pane 2: allowed, request 67ec221bd0ac9c6f, by the user at laptop: may it use Bash: `npm test -- --run` (Runs the tests)
+</code></pre>
+<p>Everything else is answered in the terminal as before: changed files, pages to fetch, tools of MCP
+servers, "don't ask again", what a subagent asks, Codex, and agents of other sessions and machines.
+There is no command, MCP tool or request on the socket to allow something: an agent could use it to
+allow itself what it asks for. That is a control, not a wall: a program that runs as you can open a
+terminal with imkr in it and press keys there, as it can change Claude Code's settings.</p>
+<p>A request waits at most ten minutes, then only its dialog is left. So it is after <code>imkr update</code>.
+Checked with Claude Code 2.1.357.</p>
 <h3 id="who-works-for-whom">Who works for whom</h3>
 <p>When an agent hands work to others with <code>imkr msg</code>, <code>Ctrl+B O</code> shows it: each pane that sent
 messages leads as an orchestrator, its workers below, on any machine, with their state, the last

@@ -202,7 +202,7 @@ collide with the restore: close it first.
 | `Ctrl+B` `A` | Every agent here and on other machines, those waiting first: Enter or digit goes there |
 | `Ctrl+B` `s` `l` | While you were away: each agent that did something since the last terminal detached, waiting ones first, with when it started (✢), asked (◆) and finished (✦). Opens by itself when you come back after a minute or more and something happened |
 | `Ctrl+B` `v` | Review the changes of the focused pane's repository (against the last commit, new files too): `j` `k` move, `n` `p` next / previous file, `c` notes the line, `x` removes the note, `s` sends all notes to the pane as one prompt, typed in once its agent is idle. Notes not sent stay for the next review |
-| `Ctrl+B` `i` | Inbox: the agents on every machine that wait for you, then those done, each with its question. A digit picks that option, typed text and Enter answer, Enter alone goes there. Answers only ever go to the agent whose question is shown |
+| `Ctrl+B` `i` | Inbox: the agents on every machine that wait for you, then those done, each with its question. A digit picks that option, typed text and Enter answer, Enter alone goes there. Answers only ever go to the agent whose question is shown. `Ctrl+Y` and `Ctrl+N` [allow once or deny](agents.md#allowing-a-command-from-the-inbox) the command shown there |
 | `Ctrl+B` `W` | Every window everywhere, in every session on every machine, with its agents' state and programs: Enter or digit goes there, `/` searches |
 | `Ctrl+B` `P` | Every pane everywhere, after its window (`1 api › claude`): Enter or digit goes there, `/` searches |
 | `Ctrl+B` `m` / `M` | Mark the pane for `Alt+1` … `Alt+9`, like Harpoon / list the marks: Enter goes there, `J` `K` reorder, `x` removes |

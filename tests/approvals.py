@@ -344,8 +344,12 @@ def not_by_a_key():
     for count in (1, 2):
         check(until(agent.asks), f'subs: dialog {count} is up', agent.screen())
         check(not agent.hooks(), f'subs: and no hook waits for dialog {count}')
-        agent.type('1')
-        until(lambda: sum(map(agent.made, ('s1', 's2'))) >= count, 8)
+        # Claude Code drops a key that comes right as it draws a dialog.
+        for _ in range(5):
+            if agent.asks():
+                agent.type('1')
+            if until(lambda: sum(map(agent.made, ('s1', 's2'))) >= count, 2):
+                break
     check(agent.made('s1') and agent.made('s2'), 'subs: both decided in the terminal', agent.screen())
 
 
