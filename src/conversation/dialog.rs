@@ -33,7 +33,7 @@ pub fn shown<'a>(asked: &'a [Asks], screen: &Parser) -> Option<&'a Asks> {
     let mut found = asked.iter().rev().filter(|asks| match asks.kind {
         AskKind::Permission => rows.show_command(asks, ends_known),
         // Drawn with its marks turned into looks, so only the dialog counts.
-        AskKind::Plan => rights.is_none() && rows.hold("Would you like to proceed?"),
+        AskKind::Plan => rights.is_none() && rows.hold("Would you like to proceed? 1. Yes"),
         AskKind::Question if asks.questions.is_empty() => {
             rights.is_none() && !asks.title.is_empty() && rows.hold(end_of(&asks.title))
         }
@@ -139,26 +139,48 @@ impl Rows {
     /// Whether `question` stands here with its options under it, or the end
     /// of them when the rest is off the screen.
     fn show(&self, question: &Question) -> bool {
-        let mut seen = self.bare.clone();
-        if question.many {
-            for tick in ["[]", "[x]", "[X]", "[✓]", "[✔]"] {
-                seen = seen.replace(tick, "");
-            }
-        }
-        let options: Vec<String> = (1..)
-            .zip(&question.options)
-            .map(|(n, option)| bare(&format!("{n}.{}", option.label)))
-            .collect();
-        let Some((first, rest)) = options.split_first() else {
+        let offered = |from: usize| {
+            let options = question.options.iter().enumerate();
+            options.map(move |(at, option)| self.offer(from, at + 1, &option.label))
+        };
+        let begins = |row: &String| after_number(row, 1).is_some();
+        let Some(first) = self.rows.iter().rposition(begins) else {
+            return offered(0).skip(1).rev().take_while(|here| *here).count() >= 2;
+        };
+        !question.options.is_empty()
+            && bare(&self.rows[..first].concat()).ends_with(&bare(end_of(&question.text)))
+            && offered(first).all(|here| here)
+    }
+
+    /// Whether option `n` is `label` and nothing more, from the row `from` on.
+    fn offer(&self, from: usize, n: usize, label: &str) -> bool {
+        let rows = &self.rows[from..];
+        let Some(at) = rows.iter().position(|row| after_number(row, n).is_some()) else {
             return false;
         };
-        if self.rows.iter().any(|row| bare(row).starts_with("1.")) {
-            let begins = bare(end_of(&question.text)) + first;
-            return seen.contains(&begins) && rest.iter().all(|option| seen.contains(option));
+        let label = bare(label);
+        let first = after_number(&rows[at], n).unwrap_or_default();
+        let mut seen = String::new();
+        // A long one goes on in the next rows.
+        for row in std::iter::once(first).chain(rows[at + 1..].iter().map(|r| r.trim())) {
+            // Codex has what an option means behind it.
+            seen += &bare(row.split("  ").next().unwrap_or(row));
+            if seen == label || !label.starts_with(&seen) {
+                break;
+            }
         }
-        let in_sight = rest.iter().rev().take_while(|o| seen.contains(*o)).count();
-        in_sight >= 2
+        seen == label
     }
+}
+
+/// What stands behind the number `n` in a row that is option `n`, without
+/// the box to tick.
+fn after_number(row: &str, n: usize) -> Option<&str> {
+    let text = row.trim_matches(|c: char| c.is_whitespace() || is_mark(c));
+    let text = text.strip_prefix(&format!("{n}."))?.trim_start();
+    let ticks = ["[ ]", "[x]", "[X]", "[✓]", "[✔]"];
+    let ticked = ticks.iter().find_map(|tick| text.strip_prefix(tick));
+    Some(ticked.unwrap_or(text).trim_matches([' ', '✔']))
 }
 
 fn is_line(row: &str, of: char) -> bool {
@@ -177,8 +199,12 @@ fn end_of(text: &str) -> &str {
 /// the mark before the chosen option.
 fn bare(text: &str) -> String {
     text.chars()
-        .filter(|c| !c.is_whitespace() && !matches!(c, '\u{2500}'..='\u{257f}' | '❯' | '›'))
+        .filter(|c| !c.is_whitespace() && !is_mark(*c))
         .collect()
+}
+
+fn is_mark(c: char) -> bool {
+    matches!(c, '\u{2500}'..='\u{257f}' | '❯' | '›')
 }
 
 #[cfg(test)]
@@ -383,6 +409,35 @@ mod tests {
         // Its beginning is off the screen.
         assert!(shown(&which, &at("  2. [ ] Green\n  3. [ ] Blue")).is_some());
         assert_eq!(shown(&which, &at("  3. [ ] Blue")), None);
+    }
+
+    /// A plan approved in this turn, and the words of its dialog in the text.
+    #[test]
+    fn a_plan_is_not_the_dialog_of_something_else() {
+        let asked = [asks("ExitPlanMode", &json!({"plan": "# Look"}))];
+        let text = format!(
+            "● I asked: Would you like to proceed?\n{}\n Select model\n ❯ 1. Opus\n   2. Sonnet",
+            "─".repeat(50)
+        );
+        assert_eq!(shown(&asked, &drawn(24, 60, &text)), None);
+    }
+
+    #[test]
+    fn options_that_only_begin_alike_are_others() {
+        let at = |text: &str| drawn(20, 50, text);
+        let ship = [question(
+            "Ship it?",
+            false,
+            &["Yes", "No", "Ask me again later on"],
+        )];
+        let other = "Ship it?\n❯ 1. Yes, and delete the old one\n  2. Not now\n  3. Ask me";
+        assert_eq!(shown(&ship, &at(other)), None);
+        // Wrapped, chosen before, with what it means behind it.
+        let same =
+            "Ship it?\n❯ 1. Yes ✔\n  2. No   why not\n  3. Ask me\n     again later on\n  why";
+        assert!(shown(&ship, &at(same)).is_some());
+        let more = "Ship it?\n❯ 1. Yes\n  2. No\n  3. Ask me\n     again later on and on";
+        assert_eq!(shown(&ship, &at(more)), None);
     }
 
     /// The tool that asks by itself is named by its message alone.
