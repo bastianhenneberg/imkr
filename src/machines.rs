@@ -762,13 +762,17 @@ pub fn why_it_fetches_nothing(name: &str) -> Option<String> {
 pub fn meanings(name: &str) -> Vec<Entry> {
     let same = |e: &Entry| folded(&e.name) == folded(name);
     let first = first_names().remove(&folded(name));
+    let hosts = hosts_with_ids();
+    // `register_remove` takes this one too, if it is no host here any more.
     let host = host_ids().remove(name).map(|h| h.id);
     let own = crate::protocol::machine_id();
     let entries = register();
     if entries.iter().any(|e| e.id == name) {
         return Vec::new();
     }
-    let known = |e: &Entry| [&first, &host].into_iter().flatten().any(|id| *id == e.id);
+    let at = |e: &Entry| (folded(name), e.id.clone());
+    let known =
+        |e: &Entry| [&first, &host].contains(&&Some(e.id.clone())) || hosts.contains(&at(e));
     let (live, out): (Vec<Entry>, Vec<Entry>) = entries
         .into_iter()
         .filter(|e| !e.id.is_empty() && e.id != own && (known(e) || same(e)))

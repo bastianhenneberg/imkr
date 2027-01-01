@@ -403,6 +403,28 @@ fn a_renamed_machine_is_heard_by_the_name_known_here() {
     assert!(!world.asked().contains("hello"), "{}", world.asked());
 }
 
+/// #2082: a host in another spelling was not seen until a session had noted
+/// whose name it is.
+#[test]
+fn a_host_is_meant_in_any_spelling() {
+    let world = World::new("any-spelling", "exit 255");
+    let state = world.dir.join("state/imkr");
+    std::fs::create_dir_all(state.join("machines")).unwrap();
+    let (caro, next) = ("e".repeat(32), "f".repeat(32));
+    let register = serde_json::json!([
+        { "name": "caro", "id": caro, "at": 1 },
+        { "name": "carol", "id": next, "at": 1 },
+    ]);
+    std::fs::write(state.join("machines/register.json"), register.to_string()).unwrap();
+    let ids = serde_json::json!({ "carol": { "id": caro } });
+    std::fs::write(state.join("machines/ids.json"), ids.to_string()).unwrap();
+    std::fs::write(state.join("hosts"), "carol").unwrap();
+    let asked = world.imkr(&["hosts", "rm", "Carol"]);
+    let said = err(&asked);
+    assert!(!asked.status.success(), "{asked:?}");
+    assert!(said.contains(&caro) && said.contains(&next), "{said}");
+}
+
 /// What a name stood for stayed after `hosts rm`: the machine installed anew
 /// could not be paired under it, and one that took the name later counted as
 /// paired.
