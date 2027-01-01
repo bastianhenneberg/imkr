@@ -55,8 +55,9 @@ Tests must never reach the real desktop:
 - Check that the fake resolves before any app process starts.
 - A test world started by hand (to try a change in the real app) gets its own socket and an
   environment without the caller's imkr variables: `env -u IMKR -u IMKR_SOCKET -u IMKR_SESSION
-  -u IMKR_PANE …`. Stop its server through that socket or by a checked PID, never with a bare
-  `imkr kill-server`, which reaches the server you run in.
+  -u IMKR_PANE -u IMKR_GATED …` (with the last one it takes you for another machine, and panes
+  of sessions from before 0.21.229 may have it). Stop its server through that socket or by a
+  checked PID, never with a bare `imkr kill-server`, which reaches the server you run in.
 - Delete through a variable only with a guard: `rm -rf "${D:?}"/x`, never `rm -rf $D/x`.
 
 ## Commands

@@ -119,7 +119,9 @@ pub fn forget_route(name: &str) {
 /// `host`: there it would come with this one's login, which lets it do more
 /// than its own (#2105).
 pub fn refuse_past_the_gate(host: &str) -> Result<()> {
-    if std::env::var_os(crate::pairing::GATED_ENV).is_some() {
+    // Unit tests share the environment of the pane they run in, which has the
+    // mark if an imkr up to 0.21.228 started its session for a paired machine.
+    if !cfg!(test) && std::env::var_os(crate::pairing::GATED_ENV).is_some() {
         bail!(
             "a paired machine goes on to no other one from here: reach {host} from that machine \
              itself"
