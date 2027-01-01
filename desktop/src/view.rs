@@ -61,8 +61,9 @@ pub struct View {
     colours: FollowedColours,
     palette: Palette,
     cells: Cells,
-    /// The button held down, and the cell the mouse was last in.
-    held: Option<MouseButton>,
+    /// The buttons held down, the last one pressed at the end, and the cell
+    /// the mouse was last in.
+    held: Vec<MouseButton>,
     mouse_at: Option<(u16, u16)>,
     wheel: Wheel,
     title: String,
@@ -178,7 +179,7 @@ impl View {
             colours,
             palette,
             cells: Cells::default(),
-            held: None,
+            held: Vec::new(),
             mouse_at: None,
             wheel: Wheel::default(),
             title: String::new(),
@@ -334,7 +335,8 @@ impl View {
 
     fn mouse_down(&mut self, event: &MouseDownEvent) {
         if let Some(button) = mouse::button(event.button) {
-            self.held = Some(event.button);
+            self.held.retain(|held| *held != event.button);
+            self.held.push(event.button);
             let at = self.cells.at(event.position);
             self.pointed(MouseEventKind::Down(button), at, event.modifiers);
         }
@@ -342,10 +344,10 @@ impl View {
 
     fn mouse_up(&mut self, event: &MouseUpEvent) {
         // Only what was pressed in here is let go in here.
-        if self.held != Some(event.button) {
+        let Some(held) = self.held.iter().position(|held| *held == event.button) else {
             return;
-        }
-        self.held = None;
+        };
+        self.held.remove(held);
         if let Some(button) = mouse::button(event.button) {
             let at = self.cells.at(event.position);
             self.pointed(MouseEventKind::Up(button), at, event.modifiers);
@@ -358,7 +360,7 @@ impl View {
         if self.mouse_at == Some(at) {
             return;
         }
-        let kind = match self.held.and_then(mouse::button) {
+        let kind = match self.held.last().copied().and_then(mouse::button) {
             Some(button) => MouseEventKind::Drag(button),
             None => MouseEventKind::Moved,
         };
@@ -831,7 +833,78 @@ fn paint_glyph(
 
 #[cfg(test)]
 mod tests {
-    use super::{LONGEST_TITLE, TITLE, window_title};
+    use super::{LONGEST_TITLE, TITLE, View, window_title};
+    use crate::FIRST_ROOM;
+    use crate::screen::{Screen, Told};
+    use crate::settings::Settings;
+    use futures::channel::mpsc::{UnboundedSender, unbounded};
+    use gpui_kit::{
+        Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle, point, px, size,
+    };
+    use imkr::embed::Surface;
+    use imkr::embed::event::{Event, MouseButton as Button, MouseEventKind};
+    use std::sync::Arc;
+
+    /// A window whose client does nothing: the test does it.
+    fn opened(
+        cx: &mut TestAppContext,
+    ) -> (
+        VisualTestContext,
+        WindowHandle<View>,
+        Arc<Screen>,
+        UnboundedSender<Told>,
+    ) {
+        let (tell, told) = unbounded();
+        let screen = Arc::new(Screen::new(FIRST_ROOM, tell.clone()));
+        let shown = Arc::clone(&screen);
+        let window = cx.open_window(size(px(800.), px(600.)), move |window, cx| {
+            let start = Ok(Box::new(|_| ()) as super::StartClient);
+            View::new((shown, told), &Settings::default(), start, None, window, cx)
+        });
+        let cx = VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+        (cx, window, screen, tell)
+    }
+
+    /// What the session was sent, which then ends.
+    fn sent(screen: &Screen) -> Vec<Event> {
+        screen.close();
+        std::iter::from_fn(|| screen.next_event().ok()).collect()
+    }
+
+    #[gpui_kit::test]
+    fn every_button_pressed_is_let_go(cx: &mut TestAppContext) {
+        let (mut cx, _window, screen, _tell) = opened(cx);
+        let none = Modifiers::default();
+        let at = |x: f32| point(px(x), px(100.));
+        let (left, right) = (MouseButton::Left, MouseButton::Right);
+        cx.simulate_mouse_down(at(100.), left, none);
+        cx.simulate_mouse_down(at(100.), right, none);
+        cx.simulate_mouse_move(at(200.), right, none);
+        cx.simulate_mouse_up(at(200.), right, none);
+        cx.simulate_mouse_move(at(300.), left, none);
+        cx.simulate_mouse_up(at(300.), left, none);
+        // Pressed elsewhere.
+        cx.simulate_mouse_up(at(300.), left, none);
+        cx.simulate_mouse_move(at(400.), None, none);
+        let sent = sent(&screen);
+        let mouse = sent.iter().filter_map(|event| match event {
+            Event::Mouse(mouse) => Some(mouse.kind),
+            _ => None,
+        });
+        assert_eq!(
+            mouse.collect::<Vec<_>>(),
+            [
+                MouseEventKind::Down(Button::Left),
+                MouseEventKind::Down(Button::Right),
+                MouseEventKind::Drag(Button::Right),
+                MouseEventKind::Up(Button::Right),
+                MouseEventKind::Drag(Button::Left),
+                MouseEventKind::Up(Button::Left),
+                MouseEventKind::Moved,
+            ]
+        );
+    }
 
     #[test]
     fn a_title_is_one_line_with_an_end() {
