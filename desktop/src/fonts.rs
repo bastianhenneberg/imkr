@@ -657,13 +657,18 @@ fn table_of(signs: &BTreeMap<char, u16>) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        AT_ONCE, Draws, Fonts, Installed, MOST_READY, OWN, Pick, Place, Room, State, Written,
-        candidates, is_picture, listed, signs, with_an_m, with_signs,
+        AT_ONCE, Draws, Fonts, INSTEAD, Installed, MOST_READY, OWN, Pick, Place, Room, State,
+        Written, candidates, is_picture, knows, listed, signs, with_an_m, with_signs,
     };
     use crate::runs::Face;
-    use gpui_kit::{Font, Pixels, font, px};
+    use gpui_kit::{
+        Bounds, DevicePixels, Font, FontId, FontMetrics, FontRun, GlyphId, LineLayout, Pixels,
+        PlatformTextSystem, RenderGlyphParams, Size, TextRenderingMode, TextSystem, font, px,
+    };
+    use std::borrow::Cow;
     use std::collections::BTreeMap;
     use std::process::Command;
+    use std::sync::Arc;
 
     /// As `fc-match` prints it, in the order it prints it.
     const LIST: &str = "\
@@ -939,5 +944,89 @@ Empty\t80\t0\tFalse\t0\t/f/empty.ttf\t
             super::with_an_m(std::path::Path::new("/nonexistent"), 0),
             None
         );
+    }
+
+    /// GPUI with these fonts and no other, each by its names. It lists the
+    /// first of them and finds a font by all, as it does on Linux.
+    struct Only(&'static [&'static [&'static str]]);
+
+    impl PlatformTextSystem for Only {
+        fn all_font_names(&self) -> Vec<String> {
+            self.0.iter().map(|names| names[0].to_owned()).collect()
+        }
+        fn font_id(&self, font: &Font) -> gpui_kit::Result<FontId> {
+            let called = |names: &&[&str]| names.contains(&font.family.as_ref());
+            let at = self.0.iter().position(called);
+            at.map(FontId).ok_or(std::fmt::Error.into())
+        }
+        fn add_fonts(&self, _: Vec<Cow<'static, [u8]>>) -> gpui_kit::Result<()> {
+            unimplemented!()
+        }
+        fn font_metrics(&self, _: FontId) -> FontMetrics {
+            unimplemented!()
+        }
+        fn typographic_bounds(&self, _: FontId, _: GlyphId) -> gpui_kit::Result<Bounds<f32>> {
+            unimplemented!()
+        }
+        fn advance(&self, _: FontId, _: GlyphId) -> gpui_kit::Result<Size<f32>> {
+            unimplemented!()
+        }
+        fn glyph_for_char(&self, _: FontId, _: char) -> Option<GlyphId> {
+            unimplemented!()
+        }
+        fn glyph_raster_bounds(
+            &self,
+            _: &RenderGlyphParams,
+        ) -> gpui_kit::Result<Bounds<DevicePixels>> {
+            unimplemented!()
+        }
+        fn rasterize_glyph(
+            &self,
+            _: &RenderGlyphParams,
+            _: Bounds<DevicePixels>,
+        ) -> gpui_kit::Result<(Size<DevicePixels>, Vec<u8>)> {
+            unimplemented!()
+        }
+        fn layout_line(&self, _: &str, _: Pixels, _: &[FontRun]) -> LineLayout {
+            unimplemented!()
+        }
+        fn recommended_rendering_mode(&self, _: FontId, _: Pixels) -> TextRenderingMode {
+            unimplemented!()
+        }
+    }
+
+    const NERD: &[&str] = &["JetBrainsMono Nerd Font", "JetBrainsMono NF"];
+
+    #[test]
+    fn a_font_is_known_by_each_of_its_names() {
+        let system = TextSystem::new(Arc::new(Only(&[NERD, &["Noto Sans"]])));
+        // The last is what GPUI takes for a font it does not have.
+        for name in ["JetBrainsMono Nerd Font", "JetBrainsMono NF", "Noto Sans"] {
+            assert!(knows(&system, name), "{name}");
+        }
+        for name in ["JetBrainsMono Nerd Fond", "jetbrainsmono nf", ""] {
+            assert!(!knows(&system, name), "{name:?}");
+        }
+    }
+
+    /// GPUI panics if it is asked for a font it does not have, and has none
+    /// to take instead.
+    #[test]
+    fn a_font_is_looked_for_where_nothing_can_stand_in() {
+        let system = TextSystem::new(Arc::new(Only(&[NERD])));
+        assert!(knows(&system, "JetBrainsMono Nerd Font"));
+        assert!(!knows(&system, "JetBrainsMono Nerd Fond"));
+    }
+
+    /// The list is a copy, and GPUI says its own only when it panics.
+    #[test]
+    fn the_fonts_taken_instead_are_those_of_gpui() {
+        let ask = || TextSystem::new(Arc::new(Only(&[]))).resolve_font(&gpui_kit::font("none"));
+        let said = std::panic::catch_unwind(ask).unwrap_err();
+        let said = said.downcast::<String>().unwrap();
+        let (_, names) = said.split_once("fallbacks: ").unwrap();
+        // Zed's own fonts, which are not installed by these names.
+        let names = names.split(", ").filter(|name| !name.starts_with('.'));
+        assert_eq!(names.collect::<Vec<_>>(), INSTEAD);
     }
 }
