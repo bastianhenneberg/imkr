@@ -92,28 +92,40 @@ transcript's path comes along too: imkr reads the model and context of the agent
 from its end and shows them as `opus 5.5 · 300k` in `Ctrl+B A`, the inbox, `imkr agents` and,
 for the focused agent, in the sidebar.
 
-All Codex of one `CODEX_HOME` share a background server (seen with 0.175), and the hooks run in it
-with the environment of the Codex that started it first, so `IMKR_PANE` may name another pane. imkr
-therefore looks for the Codex the hook is of: the one that shows its session (or was started with
-`codex resume ID`), else the only one that works in its directory. With a second Codex in the same
-directory, in a pane or not, a session imkr does not know yet cannot be told apart: then the hook
-reports nothing and fetches no messages, and imkr goes by the screen. The same holds for all of
-them when the first Codex was started outside imkr. `codex --no-daemon` runs a Codex without the
-shared server, and its hooks have the right pane. The commands a Codex runs have the same
-foreign environment. What they do and say through imkr (`imkr msg`, `spawn`, `note` …) is done as the
-Codex whose session they name. Where imkr does not know that session and it may be one of several,
-such a command is refused, as it would speak in another agent's name; one that only reads (`imkr ls`,
-`agents`, `read ADDRESS` …) goes on. With imkr's hooks running in it the session is known from its
-first prompt on, also in Codex's sandbox on Linux, from where imkr is reached only with network
-access. An environment changed on purpose, for a test or another
-session, is left as it is.
+All Codex of one `CODEX_HOME` share a background server (seen with 0.175), and the hooks and the
+commands a Codex runs are started by that server, with the environment of the Codex that started it
+first: `IMKR_PANE` may name another pane. imkr therefore goes only by what is proven. A turn is a
+pane's own if its prompt is, word for word, what was sent from that pane's input line, by hand or
+by imkr, or what stands on the command line of its Codex (`codex "PROMPT"`). Hooks of that turn and
+commands run in it then count for that pane.
+
+Where nothing proves it, imkr does not guess. The hook reports nothing and fetches no messages;
+the pane goes by its screen, as without hooks, and its messages are typed in when it is idle. What
+would do or say something through imkr (`imkr msg`, `spawn`, `note` …) is refused, as it would
+speak in another agent's name; a command that only reads (`imkr ls`, `agents`, `read ADDRESS` …)
+goes on. This is the case for:
+
+- the same text sent in two panes at the same time;
+- a turn no pane sent: `codex exec` run by a Codex, `codex queue`, the turn of a Codex that was
+  closed, or left running for another session (`← for agents`);
+- a prompt imkr could not read whole in the input line, such as one longer than the pane is high;
+- a Codex that runs outside imkr, or had its turn before `imkr update` from 0.21.228 or older: its
+  next prompt is recognised again.
+
+`codex --no-daemon` is the way out: it runs a Codex without the shared server, and its hooks and
+commands have the right pane from the start.
 
 Its limits:
 
+- Without imkr's hooks for Codex (`imkr hooks --install`) no turn is known, so such commands are refused
+  in every Codex with the shared server.
+- In Codex's sandbox imkr is reached only with network access.
+- imkr does not see what is sent outside it, and not always what an input line holds: where the prompt
+  of such a Codex is at the same moment word for word what a pane sent, the turn counts for that
+  pane.
+- An environment changed on purpose, with another `IMKR_PANE` or `IMKR_SOCKET`, is left as it is.
 - A command that runs without any of imkr's variables, as Codex or the command took them out of its
   environment, still counts as the user's, as one typed in a plain terminal does.
-- Without imkr's hooks, the turn of a Codex that was closed meanwhile may still run on in the shared
-  server; what it sends then can have the name of the one Codex opened since.
 - Two imkr worlds (another `XDG_STATE_HOME`, say) should not share one `CODEX_HOME`: what imkr keeps in
   files, like the question board, may be written in the world of the Codex that started the server.
 

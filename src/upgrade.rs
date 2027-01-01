@@ -172,6 +172,11 @@ pub struct HandoverPane {
     /// twice — which is said out loud.
     #[serde(default)]
     pub handed: Vec<crate::protocol::Mail>,
+    /// What tells which turn of a shared Codex server is this pane's. `None`
+    /// from a server of before 0.21.229, which went by the environment: what its Codex
+    /// hooks said may be another pane's.
+    #[serde(default)]
+    pub codex: Option<crate::codex_turn::Turns>,
 }
 
 /// The handover left by the server this process was before, if any. The

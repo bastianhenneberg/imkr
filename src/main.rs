@@ -11,6 +11,7 @@ mod checkpoint;
 mod cli;
 mod client;
 mod clipboard;
+mod codex_turn;
 mod completions;
 mod config;
 mod contacts;

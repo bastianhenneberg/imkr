@@ -36,6 +36,38 @@ fn on_path(program: &str) -> bool {
 }
 
 impl App {
+    /// See `Request::CodexTurn`.
+    pub(super) fn codex_turn(
+        &mut self,
+        sessions: &[String],
+        turn: Option<&str>,
+        prompt: Option<&str>,
+        terminals: &[protocol::CodexTerminal],
+    ) -> serde_json::Value {
+        if let (Some(turn), Some(_)) = (turn, prompt) {
+            for pane in self.panes.values_mut() {
+                for session in sessions {
+                    pane.codex.another_began(session, turn);
+                }
+            }
+        }
+        let (mut own, mut sent) = (Vec::new(), Vec::new());
+        for (id, pane) in &self.panes {
+            let Some(group) = pane.foreground_pid() else {
+                continue;
+            };
+            if pane.codex.is_own(group, sessions, turn) {
+                own.push(id);
+            } else if let Some(prompt) = prompt
+                && let Some(terminal) = terminals.iter().find(|t| t.group == group)
+                && pane.codex.has_sent(group, prompt, terminal.given)
+            {
+                sent.push(id);
+            }
+        }
+        serde_json::json!({ "own": own, "sent": sent, "name": protocol::session_name() })
+    }
+
     pub(super) fn update_agents(&mut self) {
         self.finish_switches();
         self.check_resumed();
@@ -43,6 +75,7 @@ impl App {
         self.check_near_limit();
         for pane in self.panes.values_mut() {
             pane.refresh_meta();
+            pane.forget_closed_codex();
         }
         self.name_accounts();
         self.watch_logins();
@@ -69,6 +102,10 @@ impl App {
                 _ => now,
             };
             seen.insert(id, (state, since));
+        }
+        for (id, pane) in &mut self.panes {
+            let working = seen.get(id).is_some_and(|(s, _)| *s == AgentState::Working);
+            pane.codex.expire(working, unix_now());
         }
         if self.config.notifications == Notifications::System {
             let live: HashSet<_> = self

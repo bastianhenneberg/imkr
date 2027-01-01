@@ -376,6 +376,7 @@ impl App {
                 prompt,
                 agent,
                 asks,
+                turn,
             } => {
                 // An agent in a pane that moved on still reports here.
                 if let Some((socket, there)) = self.moved.get(&pane).cloned() {
@@ -389,6 +390,7 @@ impl App {
                         prompt,
                         agent,
                         asks,
+                        turn,
                     };
                     thread::spawn(move || crate::client::request_at(&socket, request));
                     return Ok(serde_json::json!({ "pane": pane, "moved": true }));
@@ -412,6 +414,11 @@ impl App {
                     p.fresh_start = true;
                 }
                 if event.as_deref() == Some(PROMPT_EVENT) {
+                    if let (Some("codex"), Some(session), Some(turn)) =
+                        (agent.as_deref(), &session, &turn)
+                    {
+                        p.begin_codex_turn(session, turn, prompt.as_deref().unwrap_or_default());
+                    }
                     p.note_prompt(prompt);
                 }
                 match event.as_deref() {
@@ -442,6 +449,12 @@ impl App {
                 Ok(serde_json::json!({ "notified": true }))
             }
             Request::List => Ok(self.list()),
+            Request::CodexTurn {
+                sessions,
+                turn,
+                prompt,
+                terminals,
+            } => Ok(self.codex_turn(&sessions, turn.as_deref(), prompt.as_deref(), &terminals)),
             Request::Rename { target, name } => self.rename(target, name),
             Request::Note { pane, text } => self.note(pane, text),
             Request::Popup {
@@ -1240,6 +1253,7 @@ mod tests {
             prompt: None,
             agent: None,
             asks: None,
+            turn: None,
         };
         app.request(status(Some(AgentState::Idle), "SessionStart"))
             .unwrap();

@@ -218,6 +218,7 @@ mod tests {
                 prompt: None,
                 agent: None,
                 asks,
+                turn: None,
             };
             app.request(status).unwrap();
             app.panes[&7].asks.is_some()

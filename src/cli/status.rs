@@ -39,8 +39,8 @@ pub fn status(args: &[String]) -> Result<()> {
     let hook = read_hook_input();
     // The pane's own server, unless the hook turns out to be another's.
     let mut socket = None;
-    if let (Some(hook), Some("codex"), false) = (&hook, from.as_deref(), pane_given) {
-        match speaks_for(hook) {
+    if let (Some("codex"), false) = (from.as_deref(), pane_given) {
+        match speaks_for(hook.as_ref()) {
             Speaks::AsItsEnvironmentSays => {}
             Speaks::For(place) => (pane, socket) = (place.pane, Some(place.socket)),
             Speaks::Unknown => return Ok(()),
@@ -73,6 +73,7 @@ pub fn status(args: &[String]) -> Result<()> {
         prompt: field("prompt"),
         agent: agent.clone(),
         asks: hook.as_ref().and_then(crate::conversation::Asks::of_hook),
+        turn: field("turn_id"),
     });
     // The same call fetches the messages waiting for this pane and puts
     // them in front of the agent itself, so nothing is typed into the line

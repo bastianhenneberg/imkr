@@ -33,6 +33,13 @@ pub fn detach(cmd: &mut std::process::Command) {
     }
 }
 
+/// The process group `pid` is in.
+pub fn group(pid: u32) -> Option<u32> {
+    let pid = libc::pid_t::try_from(pid).ok()?;
+    // SAFETY: getpgid only looks at the process.
+    u32::try_from(unsafe { libc::getpgid(pid) }).ok()
+}
+
 /// Whether `a` and `b` name the same file, links followed: a session's
 /// socket under its name and under an old name that links to it. Paths
 /// that do not exist are the same only when they are equal.

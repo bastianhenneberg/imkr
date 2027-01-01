@@ -324,125 +324,183 @@ fn a_claude_started_by_codex_leaves_codexs_pane_alone() {
 /// Every Codex of one `CODEX_HOME` shares an app-server, started by the
 /// first of them, and the hooks are children of that server: `IMKR_PANE`
 /// names the first one's pane for all, also for the commands a Codex runs
-/// (#2079, #2084, measured at Codex 0.175; with
-/// the real one: `tests/codex_daemon.py`).
+/// (#2079, #2084, measured at Codex 0.175; with the real one:
+/// `tests/codex_daemon.py`). A turn is a pane's when that pane sent its prompt, and
+/// else nobody's.
 ///
 /// Here each Codex is a shell named `codex` that waits, and the server is
 /// one started from pane 0, which reports for the others.
-#[test]
-fn what_runs_in_a_shared_codex_server_is_of_its_own_pane() {
-    let world = World::new("shared");
-    let codex = world.bin.join("codex");
-    std::os::unix::fs::symlink("/bin/sh", &codex).unwrap();
-    for dir in ["a", "b", "both"] {
-        std::fs::create_dir(world.file(dir)).unwrap();
+struct Shared {
+    world: World,
+    codex: PathBuf,
+}
+
+impl Shared {
+    /// Codex in panes 0 to 3, in the directories `a`, `b`, `both` and `both`;
+    /// the server runs `script`.
+    fn new(name: &str, script: impl Fn(&Self) -> String) -> Self {
+        let world = World::new(name);
+        let codex = world.bin.join("codex");
+        std::os::unix::fs::symlink("/bin/sh", &codex).unwrap();
+        for dir in ["a", "b", "both"] {
+            std::fs::create_dir(world.file(dir)).unwrap();
+        }
+        let shared = Self { world, codex };
+        let world = &shared.world;
+        std::fs::write(world.file("a").join("app-server"), script(&shared)).unwrap();
+        let idle = world.script("idle", "while :; do sleep 0.1; done");
+        let first = world.script(
+            "first",
+            &format!(
+                "'{}' app-server &\nwhile :; do sleep 0.1; done",
+                shared.codex.display()
+            ),
+        );
+        let start = |new: &[&str], dir: &str, script: &Path| {
+            let (dir, script) = (world.file(dir), script.display().to_string());
+            let codex = shared.codex.display().to_string();
+            let to = ["--dir", dir.to_str().unwrap(), "--", &codex, &script];
+            world.ok(&[&["new"], new, &to].concat());
+        };
+        start(&["--start", "--window", "0"], "a", &first);
+        for dir in ["b", "both", "both"] {
+            start(&["--window", "0"], dir, &idle);
+        }
+        for pane in 0..4 {
+            wait_until("four Codex are there", || {
+                world.pane_at(pane)["program"] == "codex"
+            });
+        }
+        shared
     }
-    // A turn of `session` in `dir`: its prompt, and its end once asked for.
-    let report = |event: &str, state: &str, session: &str, dir: &str| {
+
+    /// The hook of `event` in the turn `prompt` of `session` in `dir`.
+    fn hook(&self, event: &str, session: &str, prompt: &str, dir: &str) -> String {
         let json = serde_json::json!({
             "hook_event_name": event,
             "session_id": session,
-            "cwd": world.file(dir),
-            "prompt": "go on",
+            "turn_id": format!("turn-{prompt}"),
+            "cwd": self.world.file(dir),
+            "prompt": prompt,
         });
-        let out = world.file(&format!("{session}-{event}.out"));
+        let state = if event == "Stop" { "idle" } else { "working" };
+        let out = self.world.file(&format!("{prompt}-{event}.out"));
         format!(
             "printf '%s' '{json}' | imkr status {state} --agent codex > '{0}.part'\n\
              mv '{0}.part' '{0}'\n",
             out.display()
         )
-    };
-    let wait = |name: &str| {
-        let file = world.file(name);
-        format!("while [ ! -e '{}' ]; do sleep 0.05; done\n", file.display())
-    };
-    let done = |session: &str, event: &str| {
-        let file = world.file(&format!("{session}-{event}.out"));
-        wait_until(&format!("{session}'s {event} ran"), || file.exists());
-        std::fs::read_to_string(file).unwrap()
-    };
-    let server = [
-        wait("go-a"),
-        report("UserPromptSubmit", "working", "A", "a"),
-        wait("go-others"),
-        report("UserPromptSubmit", "working", "B", "b"),
-        report("Stop", "idle", "B", "b"),
-        // What B's Codex runs is done and said as B.
-        "CODEX_THREAD_ID=B imkr note 'of B'\n".to_owned(),
-        format!("CODEX_THREAD_ID=B imkr msg {SESSION}/0 MARKER_BY_B\n"),
-        // An environment of its own means another imkr, here none.
-        format!(
-            "CODEX_THREAD_ID=B XDG_RUNTIME_DIR='{0}' IMKR_SOCKET='{0}/none' imkr list \
-             > '{0}/own-world.out' 2>&1\n",
-            world.root.display()
-        ),
-        report("UserPromptSubmit", "working", "C", "both"),
-        // Which of two it is nobody knows: it reads, and does not speak.
-        format!(
-            "CODEX_THREAD_ID=C imkr msg {SESSION}/0 MARKER_BY_C 2> '{}'\n",
-            world.file("refused.out").display()
-        ),
-        format!(
-            "CODEX_THREAD_ID=C imkr note --help 'of C'\n\
-             CODEX_THREAD_ID=C imkr ls > '{}'\n",
-            world.file("read.out").display()
-        ),
-        report("Stop", "idle", "C", "both"),
-        wait("go-end"),
-        report("Stop", "idle", "A", "a"),
-    ];
-    std::fs::write(world.file("a").join("app-server"), server.concat()).unwrap();
-    let idle = world.script("idle", "while :; do sleep 0.1; done");
-    let first = world.script(
-        "first",
-        &format!(
-            "'{}' app-server &\nwhile :; do sleep 0.1; done",
-            codex.display()
-        ),
-    );
-    let start = |new: &[&str], dir: &str, script: &Path| {
-        let (dir, script) = (world.file(dir), script.display().to_string());
-        let codex = codex.display().to_string();
-        let to = ["--dir", dir.to_str().unwrap(), "--", &codex, &script];
-        world.ok(&[&["new"], new, &to].concat());
-    };
-    start(&["--start", "--window", "0"], "a", &first);
-    for dir in ["b", "both", "both"] {
-        start(&["--window", "0"], dir, &idle);
-    }
-    for pane in 0..4 {
-        wait_until("four Codex are there", || {
-            world.pane_at(pane)["program"] == "codex"
-        });
     }
 
-    std::fs::write(world.file("go-a"), "").unwrap();
-    assert_eq!(done("A", "UserPromptSubmit"), "");
-    world.ok(&["msg", &format!("{SESSION}/0"), "MARKER_FOR_A"]);
-    std::fs::write(world.file("go-others"), "").unwrap();
-    for (session, event) in [("B", "Stop"), ("C", "UserPromptSubmit"), ("C", "Stop")] {
-        assert_eq!(done(session, event), "", "{session} got the mail of A");
+    fn turn(&self, session: &str, prompt: &str, dir: &str) -> String {
+        self.hook("UserPromptSubmit", session, prompt, dir)
+            + &self.hook("Stop", session, prompt, dir)
     }
+
+    /// A shell line that waits until the test lets `name` go.
+    fn wait(&self, name: &str) -> String {
+        let file = self.world.file(name);
+        format!("while [ ! -e '{}' ]; do sleep 0.05; done\n", file.display())
+    }
+
+    fn go(&self, name: &str) {
+        std::fs::write(self.world.file(name), "").unwrap();
+    }
+
+    /// What the hook of `event` in the turn `prompt` printed, once it ran.
+    fn done(&self, prompt: &str, event: &str) -> String {
+        let file = self.world.file(&format!("{prompt}-{event}.out"));
+        wait_until(&format!("{event} of {prompt} ran"), || file.exists());
+        std::fs::read_to_string(file).unwrap()
+    }
+
+    /// Types `text` into `pane`'s Codex, with Enter.
+    fn send(&self, pane: u32, text: &str) {
+        let pane = pane.to_string();
+        self.world.ok(&["send", "--pane", &pane, "--append", text]);
+    }
+
+    fn msg(&self, pane: u32, text: &str) {
+        self.world.ok(&["msg", &format!("{SESSION}/{pane}"), text]);
+    }
+
+    fn read(&self, name: &str) -> String {
+        std::fs::read_to_string(self.world.file(name)).unwrap()
+    }
+
+    fn notes(&self) -> Vec<u64> {
+        let notes = |pane| self.world.pane_at(pane)["notes"].as_u64().unwrap();
+        (0..4).map(notes).collect()
+    }
+}
+
+#[test]
+fn what_runs_in_a_shared_codex_server_is_of_its_own_pane() {
+    let shared = Shared::new("shared", |s| {
+        let root = s.world.root.display();
+        [
+            s.wait("go-a"),
+            s.hook("UserPromptSubmit", "A", "ask-a", "a"),
+            s.wait("go-others"),
+            // In the directory of pane 0: where a Codex works says nothing.
+            s.turn("B", "ask-b", "a"),
+            // What B's Codex runs is done and said as B, whatever else of its
+            // environment differs from the server's.
+            "CODEX_THREAD_ID=B imkr note 'of B'\n".to_owned(),
+            format!("CODEX_THREAD_ID=B IMKR_CONFIG='{root}/other.toml' imkr note 'of B'\n"),
+            format!("CODEX_THREAD_ID=B imkr msg {SESSION}/0 MARKER_BY_B\n"),
+            // Another pane or socket means another imkr, here none.
+            format!(
+                "CODEX_THREAD_ID=B XDG_RUNTIME_DIR='{root}' IMKR_SOCKET='{root}/none' imkr list \
+                 > '{root}/own-world.out' 2>&1\n"
+            ),
+            // The same text went off in two panes: nobody knows which it
+            // is. It reads, and does not speak.
+            s.turn("C", "ask-c", "both"),
+            format!(
+                "CODEX_THREAD_ID=C imkr msg {SESSION}/0 MARKER_BY_C 2> '{root}/refused.out'\n\
+                 CODEX_THREAD_ID=C imkr note --help 'of C'\n\
+                 CODEX_THREAD_ID=C imkr ls > '{root}/read.out'\n"
+            ),
+            s.wait("go-end"),
+            s.hook("Stop", "A", "ask-a", "a"),
+        ]
+        .concat()
+    });
+    let world = &shared.world;
+    std::fs::write(world.file("other.toml"), "notifications = \"off\"\n").unwrap();
+    shared.send(0, "ask-a");
+    shared.go("go-a");
+    assert_eq!(shared.done("ask-a", "UserPromptSubmit"), "");
+    shared.msg(0, "MARKER_FOR_A");
+    shared.send(1, "ask-b");
+    shared.send(2, "ask-c");
+    shared.send(3, "ask-c");
+    shared.go("go-others");
+    for (prompt, event) in [
+        ("ask-b", "UserPromptSubmit"),
+        ("ask-b", "Stop"),
+        ("ask-c", "UserPromptSubmit"),
+        ("ask-c", "Stop"),
+    ] {
+        assert_eq!(shared.done(prompt, event), "", "{prompt} got the mail of A");
+    }
+    wait_until("the commands ran", || world.file("read.out").exists());
 
     let first = world.pane_at(0);
     assert_eq!(first["session"], "A", "{first}");
     assert_eq!(first["state"], "working", "{first}");
     assert_eq!(world.pane_at(1)["session"], "B");
-    // Two in one directory: it may be either, so it is neither.
     for pane in [2, 3] {
         let pane = world.pane_at(pane);
         assert!(pane["session"].is_null(), "{pane}");
     }
-    for (pane, notes) in [(0, 0), (1, 1), (2, 0), (3, 0)] {
-        let pane = world.pane_at(pane);
-        assert_eq!(pane["notes"], notes, "{pane}");
-    }
-    let read = |name: &str| std::fs::read_to_string(world.file(name)).unwrap();
-    assert!(read("refused.out").contains("codex --no-daemon"));
-    assert!(read("read.out").contains(SESSION));
-    assert!(!read("own-world.out").contains("codex"));
-    std::fs::write(world.file("go-end"), "").unwrap();
-    let mail = done("A", "Stop");
+    assert_eq!(shared.notes(), [0, 2, 0, 0]);
+    assert!(shared.read("refused.out").contains("codex --no-daemon"));
+    wait_until("it reads", || shared.read("read.out").contains(SESSION));
+    assert!(!shared.read("own-world.out").contains("codex"));
+    shared.go("go-end");
+    let mail = shared.done("ask-a", "Stop");
     assert!(mail.contains("MARKER_FOR_A"), "{mail}");
     let by_b = format!("codex@testhost:{SESSION}/1");
     assert!(
@@ -450,4 +508,62 @@ fn what_runs_in_a_shared_codex_server_is_of_its_own_pane() {
         "{mail}"
     );
     assert!(!mail.contains("MARKER_BY_C"), "{mail}");
+}
+
+/// What a Codex runs beside the turns of its panes — `codex exec`, a message
+/// queued for a session no terminal shows, the turn of a closed one — and a
+/// session that goes on in another pane (`/new` here, `/resume` there).
+#[test]
+fn a_turn_no_pane_sent_is_nobodys() {
+    let shared = Shared::new("unsent", |s| {
+        let exec = s.world.script("exec", &s.turn("E", "ask-e", "b"));
+        let big = format!("{}/big.json", s.world.root.display());
+        [
+            s.wait("go-b"),
+            s.turn("B", "ask-b", "b"),
+            s.wait("go-unsent"),
+            s.turn("Q", "queued", "b"),
+            format!("'{}' '{}' exec\n", s.codex.display(), exec.display()),
+            // More than is read of a hook's input.
+            format!(
+                "{{ printf '{{\"session_id\":\"'; head -c 1100000 /dev/zero | tr '\\0' x; }} > '{big}'\n\
+                 imkr status working --agent codex < '{big}'\n"
+            ),
+            s.wait("go-swap"),
+            s.hook("UserPromptSubmit", "B", "ask-more", "b"),
+            "CODEX_THREAD_ID=B imkr note 'of pane 2'\n".to_owned(),
+            s.hook("Stop", "B", "ask-more", "b"),
+            s.wait("go-b-again"),
+            s.turn("N", "ask-new", "b"),
+        ]
+        .concat()
+    });
+    let world = &shared.world;
+    shared.send(1, "ask-b");
+    shared.go("go-b");
+    shared.done("ask-b", "Stop");
+    assert_eq!(world.pane_at(1)["session"], "B");
+    // Pane 1 sent what `codex exec` is asked: that one is still not it.
+    shared.send(1, "ask-e");
+    shared.msg(1, "MARKER_FOR_1");
+    shared.go("go-unsent");
+    for prompt in ["queued", "ask-e"] {
+        for event in ["UserPromptSubmit", "Stop"] {
+            assert_eq!(shared.done(prompt, event), "", "{prompt} got pane 1's mail");
+        }
+    }
+    shared.send(2, "ask-more");
+    shared.go("go-swap");
+    for event in ["UserPromptSubmit", "Stop"] {
+        assert_eq!(shared.done("ask-more", event), "", "pane 2 got pane 1's");
+    }
+    assert!(world.pane_at(0)["session"].is_null());
+    assert!(world.pane_at(0)["reported"].is_null());
+    assert_eq!(world.pane_at(2)["session"], "B");
+    assert_eq!(shared.notes(), [0, 0, 1, 0]);
+    shared.send(1, "ask-new");
+    shared.go("go-b-again");
+    let mail = shared.done("ask-new", "UserPromptSubmit");
+    assert!(mail.contains("MARKER_FOR_1"), "{mail}");
+    assert_eq!(world.pane_at(1)["session"], "N");
 }

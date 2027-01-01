@@ -1431,8 +1431,14 @@ pub fn request_at(path: &Path, request: Request) -> Result<serde_json::Value> {
 const LIST_WITHIN: Option<std::time::Duration> = Some(std::time::Duration::from_secs(2));
 
 /// The panes of the server at `path`, given up when it hangs.
-pub fn panes_at(path: &Path) -> Result<serde_json::Value> {
+fn panes_at(path: &Path) -> Result<serde_json::Value> {
     request_within(path, Request::List, LIST_WITHIN)
+}
+
+/// What the server at `path` knows of a Codex turn (`Request::CodexTurn`),
+/// given up when it hangs.
+pub fn codex_turn_at(path: &Path, asked: Request) -> Result<serde_json::Value> {
+    request_within(path, asked, LIST_WITHIN)
 }
 
 /// `request_at`, given up after `within` without a reply (`None`: never).

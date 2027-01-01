@@ -4,13 +4,15 @@
 
 - Several Codex at once report for the right pane (#2079). Since 0.175 they share a background
   server, and its hooks name the pane of the Codex that started it: that pane took the other's
-  session, looked done while it worked, and its messages went to the other Codex. imkr now looks
-  for the Codex the hook belongs to, also in another imkr session, by its session, else by its
-  directory. Where that does not tell two apart, it goes by the screen as without hooks.
-- What such a Codex does through imkr (`imkr msg`, `spawn`, `note` …) counts as done by its own pane
-  (#2084); until now it may have spoken as the Codex that started the shared server. Where imkr
-  cannot tell which of several it is, the command is refused and names the way out,
+  session, looked done while it worked, and its messages went to the other Codex. A turn now counts
+  for a pane only if its prompt is what that pane sent. Where that is not proven, such as with the same
+  text in two panes at once, imkr goes by the screen as without hooks.
+- What such a Codex does through imkr (`imkr msg`, `spawn`, `note`, the tmux shim …) counts as done
+  by its own pane (#2084); until now it may have spoken as the Codex that started the shared
+  server. In a turn that is not proven to be a pane's the command is refused and names the way out,
   `codex --no-daemon`; commands that only read go on.
+- After `imkr update` a Codex pane's session and state are learned anew with its next prompt, as what
+  an older imkr knew may be another pane's.
 
 ## 0.21.228 — 2026-12-31
 

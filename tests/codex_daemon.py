@@ -6,7 +6,7 @@ Since 0.175 every Codex of one CODEX_HOME shares an app-server, started by the
 first of them. The hooks and the commands a Codex runs are children of that
 server and have its environment, so `IMKR_PANE` names the first Codex's pane
 whichever pane the turn is in (bugs #2079, #2084). Real Codex against a local dummy Responses provider: no login, no
-account, no real ~/.codex. Evidence stays in a fresh temp directory.
+account, no real ~/.codex. Evidence stays in a fresh temp directory if a check fails.
 """
 import argparse
 import collections
@@ -241,25 +241,57 @@ try:
         sent = told['a'].split(f'MARKER_BY_{name.upper()}')[0].rpartition('from ')[2].split(',')[0]
         check(sent == f'codex@codex-daemon-test:{pane}', f"{name}'s message names {name}", sent)
 
-    # Two in one directory: nothing tells them apart, so nothing is claimed.
+    # Two in one directory are told apart by what was sent in each.
     start('one', 'same')
     start('one', 'same')
-    d, e = sorted(panes('one'))[-2:]
-    for pane in (d, e):
-        until(lambda: 'Ask Codex' in screen(('one', pane)), f'composer of {pane}')
-    prompt(('one', e), 'HOLD_E')
+    d, e = (('one', pane) for pane in sorted(panes('one'))[-2:])
+    for place in (d, e):
+        until(lambda: 'Ask Codex' in screen(place), f'composer of {place}')
+    prompt(e, 'HOLD_E')
     until(lambda: 'HOLD_E' in told['same'], 'the turn of the second of one directory')
     # Not typed into the silent one either, as it is being written in there.
-    key(('one', d), 'a line of the user')
-    run('one', 'msg', '--from', 'keeper/0', f'one/{d}', 'MARKER_FOR_D')
+    key(d, 'a line of the user')
+    run('one', 'msg', '--from', 'keeper/0', f'one/{d[1]}', 'MARKER_FOR_D')
     held['HOLD_E'].set()
-    until(lambda: 'ACK' in screen(('one', e)), 'answer to the second of one directory')
+    until(lambda: 'ACK' in screen(e), 'answer to the second of one directory')
     time.sleep(1)
     now = panes('one')
-    check([now[p].get('session') for p in (d, e)] == [None, None],
-          'of two in one directory neither is named', [now[p].get('session') for p in (d, e)])
-    check('MARKER_FOR_D' not in told['same'], 'nor does one get the mail of the other')
-    check(now[0].get('session') in (None, session_of('a')), 'nor is the first Codex')
+    check(now[e[1]].get('session') == session_of('same'), 'the second of one directory is known',
+          now[e[1]].get('session'))
+    check(now[d[1]].get('session') is None, 'the first of it, which sent nothing, is not')
+    check('MARKER_FOR_D' not in told['same'], 'nor does the second get its mail')
+
+    # `codex exec`, run by A in the directory of B: no pane's turn.
+    b_before = panes('one')[1]
+    prompt(a, f'RUN_IT cd {dirs["b"]} && {codex} exec --skip-git-repo-check ask-exec '
+              '< /dev/null; echo "exit $?" END_RUN')
+    until(lambda: 'exit ' in told['a'].split('END_RUN')[-1], 'codex exec ran', 40)
+    now = panes('one')
+    check(now[1].get('session') == b_before.get('session'), "b keeps its session beside an exec",
+          now[1].get('session'))
+
+    # A session goes on in another pane: `/new` here, `/resume` there.
+    of_b = now[1]['session']
+    prompt(b, '/new')
+    time.sleep(1.5)
+    prompt(e, f'/resume {of_b}')
+    time.sleep(3)
+    if 'use session directory' in screen(e).lower():
+        key(e, '\r')
+        time.sleep(3)
+    prompt(e, 'HOLD_MOVED')
+    until(lambda: any('HOLD_MOVED' in text for text in told.values()), 'the turn in the moved one')
+    time.sleep(1)
+    key(b, 'a line of the user')
+    run('one', 'msg', '--from', 'keeper/0', 'one/1', 'MARKER_MOVED')
+    now = panes('one')
+    check(now[e[1]].get('session') == of_b and now[e[1]].get('state') == 'working',
+          'a session resumed in another pane is of that one', now[e[1]])
+    check(now[1].get('state') != 'working', 'the pane it left does not work', now[1].get('state'))
+    held['HOLD_MOVED'].set()
+    time.sleep(2)
+    check(not any('MARKER_MOVED' in text for text in told.values()),
+          'mail for the pane it left does not go with the session')
     assert not (root / 'notify.log').exists(), 'a notification left the test world'
 finally:
     for event in list(held.values()):
@@ -271,4 +303,7 @@ finally:
             os.kill(pid, signal.SIGTERM)
         time.sleep(.4)
 print(f'{len(failed)} failed' if failed else 'all passed')
+if not failed:
+    # Codex puts a copy of itself into its home: 580 MB a run.
+    shutil.rmtree(root, ignore_errors=True)
 raise SystemExit(bool(failed))
