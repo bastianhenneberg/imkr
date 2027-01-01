@@ -294,7 +294,8 @@ mod tests {
             let place = (image, cmd.number("p").unwrap_or_default());
             match (cmd.action(), cmd.get("d")) {
                 ("d", what) => {
-                    self.loading = None;
+                    // WezTerm does not end an image at a delete.
+                    assert!(self.loading.is_none(), "deleted within an image");
                     match what {
                         Some("i") => drop(self.shows.remove(&place)),
                         Some("I") => {
@@ -309,6 +310,11 @@ mod tests {
                     assert!(self.loading.is_none(), "placed within an image");
                     assert!(self.images.contains_key(&image), "no image {image}");
                     self.shows.insert(place);
+                }
+                // Ends one sent in part, and is nothing without one.
+                ("t", _) if cmd.payload.is_empty() => {
+                    assert_eq!((cmd.more(), cmd.get("q")), (false, Some("2")));
+                    self.loading = None;
                 }
                 ("t", _) => {
                     if let Some((_, data)) = &mut self.loading {
