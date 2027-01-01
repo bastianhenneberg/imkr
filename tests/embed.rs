@@ -306,6 +306,13 @@ fn finds_its_last_machine_out_of_reach() {
     last("box:work");
     let second = Window::new();
     let other = show(&second, true);
+    eventually("it asks before it goes there", || {
+        second.shows("you are no longer on box")
+    });
+    eventually("Esc says yes", || {
+        second.does(Event::Key(KeyEvent::from(KeyCode::Esc)));
+        second.shows("now let go of the keys")
+    });
     let rows = Cell::new(30);
     eventually("it says why", || {
         // Drawn anew: only what changed is sent, which can be half a word.

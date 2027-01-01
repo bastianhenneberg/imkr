@@ -59,6 +59,12 @@ other machine by reconnecting.
 A terminal on another machine gets at most 20 pictures a second while programs write; what you type
 shows at once.
 
+When another machine sends you on to a session here or on a third machine, when your session there ends
+and imkr goes to another one, or when that machine turns you away and imkr shows a session here, imkr
+first says where you were and what comes next. Only `Esc` goes on, and does nothing else; the session
+shows once you have let go of the keys for a second. Whatever else you type is left out. That machine decides when it happens, and
+the Enter meant for it must not answer an agent somewhere else.
+
 ### Machines that know of each other
 
 You add a machine once, by hand, on any of your machines (`imkr hosts add NAME [ADDRESS]

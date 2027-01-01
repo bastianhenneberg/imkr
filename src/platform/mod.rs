@@ -190,12 +190,31 @@ pub fn tty_mode(fd: std::os::fd::RawFd) -> Option<(bool, bool)> {
 /// opened for the question only: a slave held open would keep the pty from
 /// hanging up when its program ends.
 pub fn unread_input(master: std::os::fd::RawFd) -> Option<usize> {
-    use std::os::fd::AsRawFd;
-    let slave = open_slave(master)?;
+    unread(&open_slave(master)?)
+}
+
+/// Whether something typed into the terminal this process runs in was not
+/// read yet: in the one crossterm reads, stdin or else `/dev/tty`.
+pub fn input_waits() -> bool {
+    use std::io::IsTerminal;
+    let stdin = std::io::stdin();
+    let waiting = if stdin.is_terminal() {
+        unread(&stdin)
+    } else {
+        std::fs::File::open("/dev/tty")
+            .ok()
+            .as_ref()
+            .and_then(unread)
+    };
+    waiting.is_some_and(|bytes| bytes > 0)
+}
+
+/// Bytes that wait to be read from `terminal`.
+fn unread(terminal: &impl std::os::fd::AsRawFd) -> Option<usize> {
     let mut unread: libc::c_int = 0;
     // SAFETY: FIONREAD writes one c_int into `unread`, which lives for the
-    // call; `slave` is open.
-    if unsafe { libc::ioctl(slave.as_raw_fd(), libc::FIONREAD, &raw mut unread) } != 0 {
+    // call; `terminal` is open as long as it is borrowed.
+    if unsafe { libc::ioctl(terminal.as_raw_fd(), libc::FIONREAD, &raw mut unread) } != 0 {
         return None;
     }
     usize::try_from(unread).ok()

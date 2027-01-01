@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use crossterm::event::Event;
+use crossterm::event::{EnableBracketedPaste, Event};
 use crossterm::execute;
 use crossterm::terminal::{Clear, ClearType};
 
@@ -42,7 +42,7 @@ enum Line {
     None,
     /// To the session shown now.
     Up(Box<dyn Write + Send>),
-    /// The machine shown is out of reach: to `reconnect`.
+    /// To `reconnect`, as the machine shown is out of reach, or to `moved`.
     Down(mpsc::Sender<News>),
 }
 
@@ -54,6 +54,22 @@ impl Line {
             Line::None | Line::Down(_) => None,
         }
     }
+}
+
+/// Another machine, and the address noted for its name.
+type Way = Option<(String, Option<crate::machines::Route>)>;
+
+/// The way to `host` as it is now (`None`: this machine). A machine says
+/// itself where it is, so its name alone could lead to another one.
+fn way_to(host: Option<&str>) -> Way {
+    host.map(|host| (host.to_owned(), crate::machines::noted_route(host)))
+}
+
+/// The machine reached by `from`, if its server moves the client away from
+/// it by sending it `to` another: the user is asked first (`moved`).
+fn sent_off(from: &Way, to: &Way) -> Option<String> {
+    let (host, _) = from.as_ref().filter(|_| from != to)?;
+    Some(host.clone())
 }
 
 /// The way to a server: its socket here, or `imkr proxy` on another
@@ -1111,6 +1127,11 @@ pub fn attach(surface: Arc<dyn Surface>, wanted: Wanted) -> Result<Ended> {
         .and_then(|r| r.session.clone())
         .or_else(|| here.clone())
         .unwrap_or_else(crate::protocol::session_name);
+    // The machine whose server moved the client away from it.
+    let mut left = None;
+    // Noted before the client goes there and compared with what it is once
+    // it is there: what changes in between counts as another machine.
+    let mut way = way_to(host.as_deref());
     let client = Arc::new(Client::new(surface, host.as_deref(), &name));
     let conn = if let Some(r) = &remote {
         match Conn::remote(&r.host, r.session.as_deref(), start).or_else(|e| {
@@ -1126,6 +1147,10 @@ pub fn attach(surface: Arc<dyn Surface>, wanted: Wanted) -> Result<Ended> {
                 flash = Some(why);
                 chose |= running;
                 host = None;
+                way = None;
+                // That machine could ask for something before it refused. A
+                // new session has just been named by the user.
+                left = running.then(|| r.host.clone());
                 // An update of imkr brings the client back to this place.
                 *client.host.lock_ok() = None;
                 name.clone_into(&mut *client.session.lock_ok());
@@ -1155,7 +1180,7 @@ pub fn attach(surface: Arc<dyn Surface>, wanted: Wanted) -> Result<Ended> {
     // The list would cover the reason for being here.
     let pick = pick && flash.is_none();
     let hello = (last || chose).then_some(Hello::Started { pick, flash });
-    let outcome = stay(&client, conn, (host, name), alone, hello);
+    let outcome = stay(&client, conn, (host, name), (way, left), alone, hello);
 
     // Hangs up, also while the input thread still waits for an event.
     *client.line.lock_ok() = Line::None;
@@ -1165,29 +1190,52 @@ pub fn attach(surface: Arc<dyn Surface>, wanted: Wanted) -> Result<Ended> {
 
 /// Shows the session `name` on `host` (`None`: here) behind `conn`, and those
 /// the user goes on to, until the client ends. However that comes, `attach`
-/// then gives the surface back.
+/// then gives the surface back. `way` is the one to `host`, and `left` the
+/// machine that moved the client there, if one did.
 fn stay(
     client: &Arc<Client>,
     mut conn: Conn,
     (mut host, mut name): (Option<String>, String),
+    (mut way, mut left): (Way, Option<String>),
     mut alone: bool,
     mut hello: Option<Hello>,
 ) -> Result<Ended> {
+    // What the user does is read at once, whatever the thread below still
+    // waits for: `moved` has to know when it was typed. What was held up on
+    // its way all the same counts as typed when the one before was.
+    let (read, typed) = mpsc::channel();
+    let surface = Arc::clone(&client.surface);
+    thread::Builder::new().name("typed".into()).spawn(move || {
+        let mut at = Instant::now();
+        loop {
+            let behind = surface.behind();
+            let Ok(event) = surface.next_event() else {
+                return;
+            };
+            if !behind {
+                at = Instant::now();
+            }
+            if read.send((event, at)).is_err() {
+                return;
+            }
+        }
+    })?;
     // One input thread for the whole run, writing to whichever session is
     // shown.
     let typing = Arc::clone(client);
     thread::Builder::new().name("input".into()).spawn(move || {
-        while let Ok(event) = typing.surface.next_event() {
+        for (event, at) in typed {
             // Ctrl+V in a session on another machine: an image in this
             // machine's clipboard goes there as a file, since the agent
             // there reads that machine's clipboard. That can take seconds, so
             // it is done before the line is locked.
-            let image = if is_ctrl_v(&event) && typing.host.lock_ok().is_some() {
+            let shown = || typing.with_line(|line| matches!(line, Line::Up(_)));
+            let image = if is_ctrl_v(&event) && shown() && typing.host.lock_ok().is_some() {
                 crate::clipboard::local_image().map(paste_image)
             } else {
                 None
             };
-            pass_on_input(&typing, event, image);
+            pass_on_input(&typing, (event, at), image);
         }
     })?;
 
@@ -1203,12 +1251,17 @@ fn stay(
                 let Some(client) = telling.upgrade() else {
                     return;
                 };
-                // The updated client would not get there either, and end.
-                if client.with_line(|line| matches!(line, Line::Down(_))) {
-                    continue;
-                }
-                client.surface.follow_update(&client.place());
-                if client.host.lock_ok().is_none() {
+                // Only while a session is shown: cut off, the updated client
+                // would not get there either, and end. On the way to another
+                // session it would not ask the user first.
+                let shown = client.with_line(|line| {
+                    let shown = matches!(line, Line::Up(_));
+                    if shown {
+                        client.surface.follow_update(&client.place());
+                    }
+                    shown
+                });
+                if !shown || client.host.lock_ok().is_none() {
                     continue;
                 }
                 let caps = caps(&client);
@@ -1225,6 +1278,12 @@ fn stay(
     let mut banner = None;
     let mut tries = Tries::default();
     loop {
+        let asked = left.take();
+        if let Some(from) = &asked
+            && let Err(e) = confirm_move(client, from, &way, &name)
+        {
+            break Err(e.into());
+        }
         let started = Instant::now();
         let shown = session(
             client,
@@ -1235,9 +1294,18 @@ fn stay(
             std::mem::take(&mut window),
             banner.take(),
         );
+        // Nothing more for that machine, and no restart as another client
+        // while on the way to another session.
+        if way.is_some() {
+            *client.line.lock_ok() = Line::None;
+        }
         // Only the line to the other machine broke, the session runs on.
         let (shown, away) = match shown {
             Ok(Outcome::LostUntold(away)) => (Ok(Outcome::ConnectionLost), away),
+            // Gone while the user was asked about it: on to the next one.
+            Ok(Outcome::ConnectionLost) if asked.is_some() && host.is_none() => {
+                (Ok(Outcome::Exited), Away::from_now())
+            }
             shown => (shown, Away::from_now()),
         };
         match shown {
@@ -1247,10 +1315,13 @@ fn stay(
                 window = crate::protocol::target_wants_window(&target);
                 let next = switch_place(&target, host.as_deref()).and_then(|(host, name)| {
                     host.clone_into(&mut *client.host.lock_ok());
-                    Ok((connect(host.as_deref(), &name)?, host, name))
+                    let way = way_to(host.as_deref());
+                    Ok((connect(host.as_deref(), &name)?, way, host, name))
                 });
                 conn = match next {
-                    Ok((next, to_host, to_name)) => {
+                    Ok((next, next_way, to_host, to_name)) => {
+                        left = sent_off(&way, &way_to(to_host.as_deref()));
+                        way = next_way;
                         (host, name) = (to_host, to_name);
                         remember_place(host.as_deref(), &name);
                         name.clone_into(&mut *client.session.lock_ok());
@@ -1272,6 +1343,9 @@ fn stay(
                         host.clone_into(&mut *client.host.lock_ok());
                         match connect(host.as_deref(), &name) {
                             Ok(back) => {
+                                let same_way = way_to(host.as_deref());
+                                left = sent_off(&way, &same_way);
+                                way = same_way;
                                 let mut back = back;
                                 let why = format!("not switched: {e:#}");
                                 let _ = ClientMsg::Request(Request::Flash { text: why })
@@ -1282,7 +1356,7 @@ fn stay(
                         }
                     }
                 };
-                execute!(client.surface.output(), Clear(ClearType::All))?;
+                clear_for_next(&*client.surface)?;
             }
             // The session ended: on to another one running here, with the
             // session list open, rather than out of imkr.
@@ -1302,6 +1376,10 @@ fn stay(
                     Some(h) => format!("{h}:{ended}"),
                     None => ended,
                 };
+                // That it ended is the word of its server, like a switch.
+                let next_way = way_to(next_host.as_deref());
+                left = sent_off(&way, &next_way);
+                way = next_way;
                 (host, name) = (next_host.clone(), next);
                 next_host.clone_into(&mut *client.host.lock_ok());
                 name.clone_into(&mut *client.session.lock_ok());
@@ -1311,13 +1389,16 @@ fn stay(
                     flash: Some(format!("session {ended} ended")),
                 });
                 conn = next_conn;
-                execute!(client.surface.output(), Clear(ClearType::All))?;
+                clear_for_next(&*client.surface)?;
             }
             Ok(Outcome::ConnectionLost) if let Some(there) = &host => {
                 tries.broke_after(started.elapsed());
                 match reach_again(client, (there, &name), &mut tries, away) {
                     Ok(Ending::Back(again, back)) => {
                         conn = again;
+                        let same_way = way_to(Some(there));
+                        left = sent_off(&way, &same_way);
+                        way = same_way;
                         hello = Some(Hello::Back(back));
                         // Who attached meanwhile stays.
                         alone = false;
@@ -1326,7 +1407,7 @@ fn stay(
                     Ok(Ending::Refused(why)) => break Ok(Ended::Refused(why)),
                     Err(e) => break Err(e.into()),
                 }
-                execute!(client.surface.output(), Clear(ClearType::All))?;
+                clear_for_next(&*client.surface)?;
             }
             Ok(Outcome::Detached) => break Ok(Ended::Detached),
             Ok(Outcome::ConnectionLost | Outcome::LostUntold(_)) => {
@@ -1350,14 +1431,14 @@ fn paste_image((bytes, ending): (Vec<u8>, &str)) -> Request {
     Request::PasteImage { data, ending }
 }
 
-/// Hands the user's `event`, or the `image` pasted with it, to where the line
-/// goes now. It stays locked over all of it, so an event never falls between
+/// Hands the user's `event`, read `at`, or the `image` pasted with it, to where
+/// the line goes now. It stays locked over all of it, so an event never falls between
 /// two lines.
-fn pass_on_input(client: &Client, event: Event, image: Option<Request>) {
+fn pass_on_input(client: &Client, (event, at): (Event, Instant), image: Option<Request>) {
     client.with_line(|line| match line {
         Line::None => {}
         Line::Down(news) => {
-            let _ = news.send(News::Typed(event));
+            let _ = news.send(News::Typed(event, at));
         }
         Line::Up(server) => {
             let resized = matches!(event, Event::Resize(..));
@@ -1387,6 +1468,36 @@ fn reach_again(
     reconnect(surface, host, tries, away, (&tell, news), move || {
         Conn::remote_again(&there.0, &there.1)
     })
+}
+
+/// Tells the user that the client was moved from the machine `from` to the
+/// session `name` by `way`, with the terminal's input going there until they
+/// took note. `session` turns it over.
+fn confirm_move(client: &Client, from: &str, way: &Way, name: &str) -> io::Result<()> {
+    let to = match way {
+        None => format!("session {name} on {}", crate::protocol::machine_name()),
+        Some((host, Some(route))) if host == from => {
+            format!(
+                "session {name} on {host}, which is at {} now",
+                route.address
+            )
+        }
+        Some((host, _)) => format!("session {name} on {host}"),
+    };
+    let surface = &*client.surface;
+    let (tell, news) = mpsc::channel();
+    *client.line.lock_ok() = Line::Down(tell);
+    clear_for_next(surface)?;
+    crate::moved::reset_colors(&mut surface.output())?;
+    crate::moved::confirm(surface, from, &to, &news)?;
+    clear_for_next(surface)
+}
+
+/// Clears the screen for the next session, whatever the one before left.
+fn clear_for_next(surface: &dyn Surface) -> io::Result<()> {
+    let mut out = surface.output();
+    crate::moved::reset_modes(&mut out)?;
+    execute!(out, EnableBracketedPaste, Clear(ClearType::All))
 }
 
 /// What this client can do.
@@ -3089,14 +3200,16 @@ mod tests {
         let client = Client::new(Arc::new(Terminal::new()), None, "work");
         let sent = Arc::new(Mutex::new(Vec::new()));
         let (tell, news) = mpsc::channel();
-        let typed = || Event::Paste("x".into());
+        let (typed, at) = (|| Event::Paste("x".into()), Instant::now());
         *client.line.lock_ok() = Line::Down(tell);
-        pass_on_input(&client, typed(), None);
-        assert!(matches!(news.try_recv(), Ok(News::Typed(event)) if event == typed()));
+        pass_on_input(&client, (typed(), at), None);
+        assert!(
+            matches!(news.try_recv(), Ok(News::Typed(event, then)) if event == typed() && then == at)
+        );
         *client.line.lock_ok() = Line::Up(Box::new(Kept(Arc::clone(&sent))));
         let image = paste_image((b"png".to_vec(), "png"));
-        pass_on_input(&client, typed(), None);
-        pass_on_input(&client, typed(), Some(image));
+        pass_on_input(&client, (typed(), at), None);
+        pass_on_input(&client, (typed(), at), Some(image));
         let bytes = sent.lock_ok().clone();
         let mut read = bytes.as_slice();
         let mut next = || ClientMsg::read_from(&mut read).unwrap().unwrap();
@@ -3131,6 +3244,28 @@ mod tests {
         // The last one stands for all.
         assert_eq!(next(), Some(ClientMsg::Marked(8)));
         assert_eq!(next(), None);
+    }
+
+    /// Only a server on another machine, and only away from that machine:
+    /// by its name, or by the address it gives for it.
+    #[test]
+    fn the_own_server_and_one_staying_at_home_may_send_the_client_on() {
+        let way = |host: &str, address: Option<&str>| {
+            let address = address.map(|address| crate::machines::Route {
+                address: address.into(),
+                user: String::new(),
+            });
+            Some((host.to_owned(), address))
+        };
+        let left = |from: &Way, to: &Way| sent_off(from, to).is_some();
+        let there = way("box", Some("100.64.0.1"));
+        assert_eq!(sent_off(&there, &None).as_deref(), Some("box"));
+        assert!(left(&there, &way("third", Some("100.64.0.3"))));
+        assert!(left(&there, &way("box", Some("100.64.0.3"))));
+        assert!(!left(&there, &there.clone()));
+        assert!(!left(&way("box", None), &way("box", None)));
+        assert!(!left(&None, &there));
+        assert!(!left(&None, &None));
     }
 
     /// Keeps what is written to it.

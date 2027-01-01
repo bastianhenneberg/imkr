@@ -241,6 +241,11 @@ why. Nothing is started on the
 other machine by reconnecting.</p>
 <p>A terminal on another machine gets at most 20 pictures a second while programs write; what you type
 shows at once.</p>
+<p>When another machine sends you on to a session here or on a third machine, when your session there ends
+and imkr goes to another one, or when that machine turns you away and imkr shows a session here, imkr
+first says where you were and what comes next. Only <code>Esc</code> goes on, and does nothing else; the session
+shows once you have let go of the keys for a second. Whatever else you type is left out. That machine decides when it happens, and
+the Enter meant for it must not answer an agent somewhere else.</p>
 <h3 id="machines-that-know-of-each-other">Machines that know of each other</h3>
 <p>You add a machine once, by hand, on any of your machines (<code>imkr hosts add NAME [ADDRESS]
 [--user USER]</code>, or <code>imkr --host NAME</code>), and the others learn of it. Every machine keeps a

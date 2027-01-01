@@ -283,11 +283,16 @@ fn ssh_config(host: &str) -> (Option<String>, Option<String>) {
     (value("hostname"), value("user"))
 }
 
+/// What was noted for `host`, where ssh does not know it by name.
+pub fn noted_route(host: &str) -> Option<Route> {
+    routes().remove(host)
+}
+
 /// The address and user this machine uses for `host`: what was noted, or
 /// what ssh's config says, an address of the own VPN preferred over a
 /// name another machine may not resolve.
 fn route_of(host: &str) -> Route {
-    if let Some(route) = routes().remove(host) {
+    if let Some(route) = noted_route(host) {
         return route;
     }
     let (hostname, user) = ssh_config(host);
