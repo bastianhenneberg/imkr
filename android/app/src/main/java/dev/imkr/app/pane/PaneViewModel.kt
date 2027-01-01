@@ -10,8 +10,11 @@ import dev.imkr.app.core.Answer
 import dev.imkr.app.core.Client
 import dev.imkr.app.core.Problem
 import dev.imkr.app.core.asking
+import dev.imkr.app.talk.PaneTalk
+import dev.imkr.app.talk.TalkChoice
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
@@ -22,6 +25,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
@@ -68,13 +74,18 @@ data class PaneUiState(
     val scrolledBack: Int = 0,
     /** The latest turn of the wheel failed: the machine is too old, or out of reach. */
     val scrollProblem: Problem? = null,
+    /** The conversation shows instead of the terminal ([TalkChoice]). */
+    val talk: Boolean = false,
+    /** Keys and the draft can go to the pane; not from the conversation while the agent waits in a dialog. */
+    val typing: Boolean = true,
 )
 
 /**
  * What a pane uses of the phone itself: the stored "phone size" choice
  * ([sizes]), the [microphone], recording at most [dictationBytes],
  * where Android keeps the screen's state while it ends the app in the
- * background ([saved]), and the [drafts] of the panes left.
+ * background ([saved]), the [drafts] of the panes left, and which panes
+ * show the conversation instead of the terminal ([talks]).
  */
 class OnThePhone(
     val sizes: PhoneSizeStore,
@@ -82,6 +93,7 @@ class OnThePhone(
     val dictationBytes: Int,
     val saved: SavedStateHandle,
     val drafts: Drafts,
+    val talks: TalkChoice,
 )
 
 /**
@@ -103,7 +115,11 @@ class OnThePhone(
  * the background (the screen locked mid-dictation, a call), it is there again
  * when the pane comes back. So it is when the pane was left and is opened
  * again: what was written and not sent stays with its pane.
+ *
+ * While the conversation shows ([view]) the terminal is not watched: the pane
+ * has its own size back. Typing goes on as before.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class PaneViewModel(
     private val client: Client,
     private val io: CoroutineDispatcher,
@@ -145,13 +161,13 @@ class PaneViewModel(
 
     /** Types what the keyboard gives straight into the pane, in its order; a failure says why. */
     val typist =
-        Typist(viewModelScope, typed = { rereads.trySend(Unit) }) { run ->
+        Typist(viewModelScope, typed = { rereads.trySend(Unit) }, noDialog = { noDialog }) { run, noDialog ->
             val answer =
                 withContext(io) {
                     asking {
                         when (run) {
-                            is Typed.Text -> client.send(at.host, at.session, at.pane, run.text, false)
-                            is Typed.Keys -> client.keys(at.host, at.session, at.pane, run.keys)
+                            is Typed.Text -> client.send(at.host, at.session, at.pane, run.text, false, noDialog)
+                            is Typed.Keys -> client.keys(at.host, at.session, at.pane, run.keys, noDialog)
                         }
                     }
                 }
@@ -169,6 +185,9 @@ class PaneViewModel(
     private var last = Reading()
 
     private val phoneSize = MutableStateFlow(sizes.load())
+
+    /** The terminal, or the conversation in its place. */
+    val view = PaneTalk(phone.talks, at)
 
     /** The wheel over the pane, for a program that scrolls its own text. */
     val wheel =
@@ -215,8 +234,13 @@ class PaneViewModel(
             }
         }
 
+    /** What the terminal shows; while the conversation is there instead, what it showed last. */
+    private val terminal =
+        view.talking.flatMapLatest { talk -> if (talk) flowOf(last to true) else reading.map { it to false } }
+
     val state: StateFlow<PaneUiState> =
-        combine(reading, typing, phoneSize, dictation.state, wheel.state) { read, typed, phone, spoken, wheel ->
+        combine(terminal, typing, phoneSize, dictation.state, wheel.state) { terminal, typed, phone, spoken, wheel ->
+            val (read, talk) = terminal
             PaneUiState(
                 text = read.text,
                 spans = read.spans,
@@ -232,11 +256,12 @@ class PaneViewModel(
                 dictation = spoken,
                 scrolledBack = wheel.back,
                 scrollProblem = wheel.problem,
+                talk = talk,
             )
         }.stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(STOP_AFTER_MS),
-            PaneUiState(phoneSize = phoneSize.value),
+            PaneUiState(phoneSize = phoneSize.value, talk = view.talking.value),
         )
 
     /** The screen fits [fit] now: turned, or the keyboard came or went. */
@@ -259,9 +284,10 @@ class PaneViewModel(
     fun send(enter: Boolean) {
         val text = draft.text.toString()
         if (text.isEmpty()) return
+        val noDialog = noDialog
         type(
             call = {
-                client.send(at.host, at.session, at.pane, text, enter)
+                client.send(at.host, at.session, at.pane, text, enter, noDialog)
                 // Here and not in `done`, which does not run once the pane was left.
                 unsent.arrived(text)
             },
@@ -274,8 +300,15 @@ class PaneViewModel(
     }
 
     fun key(key: PaneKey) {
-        type(call = { client.keys(at.host, at.session, at.pane, listOf(key)) }, done = {})
+        val noDialog = noDialog
+        type(call = { client.keys(at.host, at.session, at.pane, listOf(key), noDialog) }, done = {})
     }
+
+    /**
+     * What is typed now comes from the conversation, which does not show a dialog of the agent: the
+     * machine refuses it while there is one. Looked at when it is typed, as the view may change before it goes.
+     */
+    private val noDialog get() = view.talking.value
 
     /** One thing typed at a time: a second tap while the first is under way is dropped. */
     private fun type(

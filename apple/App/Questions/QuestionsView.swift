@@ -83,6 +83,7 @@ struct QuestionsContent: View {
                 }
             }
             .presentationDetents([.medium, .large])
+            .privacyCover()
         }
     }
 

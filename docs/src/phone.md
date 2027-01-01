@@ -160,6 +160,8 @@ GET  /api/state/live                   (Server-Sent Events)
               →  event: change   data: the same, each session the device has unchanged by its name
 POST /api/send   {"session", "pane", "text", "enter", "host"?}   Authorization: Bearer <token>
 POST /api/keys   {"session", "pane", "keys": ["esc", "ctrl-c", …], "host"?}
+                 both with "no_dialog": true from a conversation: refused (409) while the agent waits
+                 or its input line is not in sight; an imkr older than this ignores it
 POST /api/read   {"session", "pane", "lines"?, "host"?, "fit"?: {"cols", "rows"}, "styled"?, "as_shown"?}
               →  {"text": "…", "styles"?: [[[start, end, fg, bg, attrs], …], …], "cursor"?: [line, chars] | null, "screen"?: line}
 GET  /api/watch?session=S&pane=N[&host=H][&lines=N][&cols=C&rows=R][&as_shown=1]   (Server-Sent Events)
@@ -547,6 +549,44 @@ list, and `◷` in the sidebar and `imkr ls` at the computer, noted as marked fr
 ([Later at the computer](sessions.md#later-at-the-computer)). The same long press offers *Not
 later any more*. `/api/later` sets or clears it; on another machine the mark goes there over ssh.
 
+**The conversation instead of the terminal.** Where an agent runs in the pane, a ring with two
+speech bubbles stands at the end of the windows' row. A tap shows what the agent and its user said
+in the terminal's place, another tap the terminal again, which is what a pane opens with until you
+choose otherwise; the choice is kept for each pane, on the phone only, and goes with the pairing.
+It is read from the agent's transcript
+([what an agent and its user said](agents.md#what-an-agent-and-its-user-said)), so it is the same
+whatever size the pane has:
+
+- what you told the agent has an edge in honey and says *You*; what another agent told it says
+  *Message from* and what that agent calls itself, and a background job's end says so; the agent's words come as they are meant, with headings, lists and code.
+  Of a very long message the first 200 lines stand there, and **Show all of it** opens the rest;
+- what it did in between is one line, *12 steps · 3 files +84 −12 · 1 failed*. A tap unfolds the
+  steps, a tap on a step shows all of it: the command, its result, the changed lines;
+- what it waits for stands at the bottom in a red frame: the command it wants to run, its plan, or
+  its question with the options. **Answer in the terminal** leads there; there are no buttons for
+  yes and no here. When a command was too long to be told whole, the frame says how much is missing.
+  Where imkr cannot prove on the agent's screen which of its questions waits, the frame says only
+  that the agent waits for you, and the terminal shows what it asks. Scrolled up, a line above the
+  keys says what waits, and a tap leads to it;
+- a tap on a link shows the address first, then **Open** or **Copy**: an agent's words can say
+  anything about where a link leads. In a plan the address stands behind the link.
+
+New rows come as they are written, and the view stays at the end; scrolled up it keeps its place,
+gets what was said before as you go, and the arrow leads back to the end. A look at the terminal
+changes neither the place nor what you unfolded. The field and the keys below type into the pane as
+ever, except while the agent waits for an answer or the conversation is not up to date: its dialog
+shows in the terminal only, and a key must not answer what you do not see. The machine holds to
+that too: should a dialog come up just as you type in the conversation, it types nothing and the app
+says so. The same where it does not see the agent's input line: a pane of a few rows can hide a
+dialog, and of agents other than Claude Code and Codex (pi, aider, opencode, Gemini) imkr knows neither
+the line nor the dialogs. The terminal types there. This check
+needs the new imkr on the machine the phone is paired with: an older one ignores it, so update the
+machines before the app. An older one behind it types nothing and the app says that it is too old. While the conversation shows, the terminal is not read and has
+its own size back, so there is no *Phone size* then. An agent without a transcript shows the last
+words on its screen, and the view says so; a machine whose imkr is too old to tell a conversation
+says that and offers the terminal. Like the terminal it is kept out of screenshots and the recent
+apps.
+
 A pane's bar has a notepad, a pen over lines, with the number of notes waiting on it: the same
 notes `Ctrl+B t` keeps at the computer ([Notepad](screen.md#notepad)). It lists them, those
 handed over struck through; write a note and **Add** it, **Hand to the agent** types it in once
@@ -771,6 +811,8 @@ Android uses Material's.
     arrows, Enter, Ctrl-C, Clear); the keyboard symbol beside it types straight into the pane,
     key by key. A machine too old to watch a pane is read every few seconds and at once after
     typing.
+  - The conversation in the terminal's place, by the ring at the end of the windows' row, as on
+    Android: what was said, the steps in one line, what the agent waits for.
   - The notepad in the bar, with the number of notes waiting on it: the notes `Ctrl+B t` keeps
     at the computer, in a sheet; *Add*, *Hand to the agent* (typed in once the agent is idle),
     *Copy* and *Remove*, as on Android.
@@ -795,7 +837,7 @@ concurrency, warnings as errors), the unit tests and the UI tests in a simulator
 (*imkr iPhone 18 Pro*, shut down at the end). The UI tests pair with a private imkr world on the
 Mac (`apple/testworld.py`: its own HOME and socket, `imkr remote` on loopback), type into one
 of its panes, switch windows and panes, switch *Phone size*, mark, copy and tap links, hand a
-note to a pane whose agent is idle, reply to a keeper's answer, and dictate through a fake microphone (`IMKR_FAKE_MICROPHONE`,
+note to a pane whose agent is idle, read a fake agent's conversation, reply to a keeper's answer, and dictate through a fake microphone (`IMKR_FAKE_MICROPHONE`,
 debug builds only) to the world's fake speech-to-text service. The snapshot tests (`apple/Tests/SnapshotTests.swift`) draw each screen from the
 Android app's fake data into `apple/build/snapshots`, under the names of Android's screenshots,
 to lay beside them. The glyphs, colours, spinner, bee counts and some tree drawings both apps

@@ -143,6 +143,7 @@ pub fn run(args: &[String]) -> Result<()> {
         guard: false,
         clear: false,
         no_rights: true,
+        no_dialog: false,
         from: Some(format!("imkr run ({})", own_address())),
     })?;
     finish(pane, before["finished"].as_u64().unwrap_or(0), timeout)

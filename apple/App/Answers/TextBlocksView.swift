@@ -2,22 +2,27 @@ import ImkrCore
 import SwiftUI
 
 /// An agent's text on the phone: its headings, lists, code, quotes and
-/// tables, wrapped to the width (Android: answers/TextBlocks.kt).
+/// tables, wrapped to the width. Code keeps its columns and scrolls sideways,
+/// or is `wrapped` too where nothing may stay out of sight (Android:
+/// answers/TextBlocks.kt).
 struct TextBlocksView: View {
     let blocks: [TextBlock]
+    var wrapped = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(blocks.indices, id: \.self) { at in
-                TextBlockView(block: blocks[at])
+                TextBlockView(block: blocks[at], wrapped: wrapped)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .askingLinks()
     }
 }
 
 private struct TextBlockView: View {
     let block: TextBlock
+    let wrapped: Bool
     /// How far a list's text stands in, growing with the text.
     @ScaledMetric private var indent = 24.0
 
@@ -47,13 +52,18 @@ private struct TextBlockView: View {
                     Rectangle().fill(Honey.subtle.color).frame(width: 3)
                 }
         case .code(let text):
-            // As it is, in its columns: scrolled sideways, not wrapped.
-            ScrollView(.horizontal) {
-                Text(text)
-                    .font(.callout.monospaced())
-                    .fixedSize()
-                    .padding(12)
+            Group {
+                if wrapped {
+                    Text(text)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    ScrollView(.horizontal) {
+                        Text(text).fixedSize().padding(12)
+                    }
+                }
             }
+            .font(.callout.monospaced())
             .background(Honey.surface.color, in: .rect(cornerRadius: 8))
         case .table(let head, let rows):
             VStack(spacing: 8) {

@@ -8,6 +8,7 @@ import dev.imkr.app.FakeClient
 import dev.imkr.app.FakeDrafts
 import dev.imkr.app.FakeMicrophone
 import dev.imkr.app.FakePhoneSizeStore
+import dev.imkr.app.FakeTalkChoice
 import dev.imkr.app.FakeWatch
 import dev.imkr.app.MainDispatcherRule
 import dev.imkr.app.core.Problem
@@ -31,6 +32,7 @@ import org.junit.Test
 import uniffi.imkr_mobile.ClientException
 import uniffi.imkr_mobile.PaneCursor
 import uniffi.imkr_mobile.PaneFit
+import uniffi.imkr_mobile.PaneKey
 import uniffi.imkr_mobile.PaneScreen
 import uniffi.imkr_mobile.PaneUpdate
 import java.util.concurrent.Executors
@@ -44,6 +46,7 @@ class PaneWatchingTest {
 
     private val at = PaneAddress("laptop", "work", 3u)
     private val sizes = FakePhoneSizeStore()
+    private val talks = FakeTalkChoice()
     private val leaving = CoroutineScope(SupervisorJob() + main.dispatcher)
     private val phone = PaneFit(48u, 40u)
 
@@ -75,7 +78,7 @@ class PaneWatchingTest {
             client,
             io,
             at,
-            OnThePhone(sizes, FakeMicrophone(), DICTATION_BYTES, SavedStateHandle(), FakeDrafts()),
+            OnThePhone(sizes, FakeMicrophone(), DICTATION_BYTES, SavedStateHandle(), FakeDrafts(), talks),
             leaving,
             pollEvery = 2.seconds,
         )
@@ -222,6 +225,41 @@ class PaneWatchingTest {
             // Given back after the watch is closed, by a call of its own on the core's thread.
             until { client.released.isNotEmpty() }
             assertEquals(listOf<Any?>("laptop", "work", 3uL, false), client.released.single())
+        }
+
+    @Test
+    fun `while the conversation shows the terminal is not watched and has its own size`() =
+        runTest(main.dispatcher) {
+            client.waits = true
+            script = { it.updates.put(screen("$ ")) }
+            val vm = viewModel(thread.asCoroutineDispatcher())
+            vm.fit(phone)
+            look(vm)
+            until { watches.size == 1 }
+            vm.view.talk(true)
+            until { client.released.isNotEmpty() }
+            assertTrue(watches.single().closed)
+            assertTrue(vm.state.value.talk)
+            advanceTimeBy(20.seconds)
+            runCurrent()
+            assertEquals(1, watches.size)
+            // Typed into the pane as before.
+            vm.key(PaneKey.ENTER)
+            until { client.keyed.isNotEmpty() }
+            vm.view.talk(false)
+            until { watches.size == 2 && !vm.state.value.talk }
+        }
+
+    @Test
+    fun `a pane left in its conversation opens there again`() =
+        runTest(main.dispatcher) {
+            talks.choose(at, true)
+            val vm = viewModel()
+            assertTrue(vm.state.value.talk)
+            look(vm)
+            assertTrue(watches.isEmpty())
+            vm.view.talk(false)
+            assertFalse(talks.of(at))
         }
 
     /**

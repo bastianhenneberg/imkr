@@ -414,7 +414,9 @@ impl ImkrClient {
     }
 
     /// Types `text` into a pane, and Enter after it with `enter`. `host` is
-    /// one of `State::hosts`, or `None` for the machine itself.
+    /// one of `State::hosts`, or `None` for the machine itself. With
+    /// `no_dialog`, for what is typed in a conversation, the machine refuses
+    /// while the agent waits: its dialog, not seen there, would take it.
     pub fn send(
         &self,
         host: Option<String>,
@@ -422,6 +424,7 @@ impl ImkrClient {
         pane: u64,
         text: &str,
         enter: bool,
+        no_dialog: bool,
     ) -> Result<(), ClientError> {
         let body = serde_json::json!({
             "host": serde_json::Value::from(host),
@@ -430,17 +433,19 @@ impl ImkrClient {
             "text": text,
             "enter": enter,
         });
-        self.call("api/send", Some(&body)).map(drop)
+        self.typed("api/send", body, no_dialog)
     }
 
     /// Types `keys` into a pane, one after the other, as the user. A
     /// machine too old for one of them types none: `ClientError::TooOld`.
+    /// `no_dialog` as with `send`.
     pub fn keys(
         &self,
         host: Option<String>,
         session: &str,
         pane: u64,
         keys: Vec<PaneKey>,
+        no_dialog: bool,
     ) -> Result<(), ClientError> {
         let body = serde_json::json!({
             "host": serde_json::Value::from(host),
@@ -448,14 +453,7 @@ impl ImkrClient {
             "pane": pane,
             "keys": keys.into_iter().map(PaneKey::name).collect::<Vec<_>>(),
         });
-        match self.call("api/keys", Some(&body)) {
-            // Its words for a key name it does not know, here as on a
-            // machine behind it; the app only sends names it knows.
-            Err(ClientError::Server { detail, .. }) if detail.contains("is no key imkr types") => {
-                Err(ClientError::TooOld)
-            }
-            other => other.map(drop),
-        }
+        self.typed("api/keys", body, no_dialog)
     }
 
     /// Turns the wheel `lines` notches over a pane, positive up to older
@@ -806,6 +804,25 @@ impl ImkrClient {
         newer(self.call(path, None))
     }
 
+    /// Types what `body` says, over `path`.
+    fn typed(
+        &self,
+        path: &str,
+        mut body: serde_json::Value,
+        no_dialog: bool,
+    ) -> Result<(), ClientError> {
+        // Left out otherwise, as an older app does.
+        if no_dialog {
+            body["no_dialog"] = true.into();
+        }
+        match self.call(path, Some(&body)) {
+            Err(ClientError::Server { detail, .. }) if too_old_to_type(&detail) => {
+                Err(ClientError::TooOld)
+            }
+            other => other.map(drop),
+        }
+    }
+
     fn call(&self, path: &str, body: Option<&serde_json::Value>) -> Result<String, ClientError> {
         request(
             &Asking {
@@ -819,6 +836,13 @@ impl ImkrClient {
             &body.map_or(Payload::Nothing, Payload::Json),
         )
     }
+}
+
+/// Whether the machine says with `detail` that it does not know a key's name,
+/// or, one behind it, what `no_dialog` is called there: it typed nothing. The
+/// app only sends names it knows.
+fn too_old_to_type(detail: &str) -> bool {
+    detail.contains("is no key imkr types") || detail.contains("unknown option --no-dialog")
 }
 
 /// `answer`, or `ClientError::TooOld` where the machine knows no such call.
@@ -2201,7 +2225,7 @@ mod tests {
     fn send_posts_what_the_page_posts() {
         let (port, served) = machine(|head, _| checks_token(head, r#"{"ok":true}"#));
         plain("127.0.0.1", port, TOKEN)
-            .send(Some("laptop".into()), "main", 4, "yes", true)
+            .send(Some("laptop".into()), "main", 4, "yes", true, false)
             .unwrap();
         let (head, body) = served.join().unwrap();
         assert!(head.starts_with("POST /api/send HTTP/1.1\r\n"), "{head}");
@@ -2233,6 +2257,7 @@ mod tests {
                     PaneKey::Backspace,
                     PaneKey::CtrlL,
                 ],
+                false,
             )
             .unwrap();
         let (head, body) = served.join().unwrap();
@@ -2246,6 +2271,28 @@ mod tests {
         );
     }
 
+    /// Only what is typed in a conversation says that no dialog is seen.
+    #[test]
+    fn what_is_typed_in_a_conversation_says_so() {
+        for no_dialog in [true, false] {
+            let (port, served) = machine(|head, _| checks_token(head, r#"{"pane":4}"#));
+            plain("127.0.0.1", port, TOKEN)
+                .send(None, "work", 4, "yes", true, no_dialog)
+                .unwrap();
+            let (_, text) = served.join().unwrap();
+            let (port, served) = machine(|head, _| checks_token(head, r#"{"pane":4}"#));
+            plain("127.0.0.1", port, TOKEN)
+                .keys(None, "work", 4, vec![PaneKey::Enter], no_dialog)
+                .unwrap();
+            let (_, keys) = served.join().unwrap();
+            for body in [text, keys] {
+                let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+                let said = body.get("no_dialog").cloned();
+                assert_eq!(said, no_dialog.then(|| true.into()), "{body}");
+            }
+        }
+    }
+
     /// An imkr from before a key refuses its name, itself (400) or on a
     /// machine behind it (409, in `imkr send`'s words): too old, nothing typed.
     #[test]
@@ -2256,15 +2303,21 @@ mod tests {
                 409,
                 r#"{"error":"laptop: \"ctrl-l\" is no key imkr types: up, down, ctrl-c"}"#,
             ),
+            (
+                409,
+                r#"{"error":"laptop: imkr: unknown option --no-dialog, nothing sent"}"#,
+            ),
         ] {
             let (port, served) = machine(move |_, _| (status, words.into()));
-            let old = plain("127.0.0.1", port, TOKEN).keys(None, "work", 4, vec![PaneKey::CtrlL]);
+            let old =
+                plain("127.0.0.1", port, TOKEN).keys(None, "work", 4, vec![PaneKey::CtrlL], false);
             served.join().unwrap();
             assert_eq!(old, Err(ClientError::TooOld), "{status}");
         }
         // Any other refusal stays the machine's own words.
         let (port, served) = machine(|_, _| (409, r#"{"error":"no pane 4"}"#.into()));
-        let gone = plain("127.0.0.1", port, TOKEN).keys(None, "work", 4, vec![PaneKey::CtrlL]);
+        let gone =
+            plain("127.0.0.1", port, TOKEN).keys(None, "work", 4, vec![PaneKey::CtrlL], false);
         served.join().unwrap();
         assert!(
             matches!(&gone, Err(ClientError::Server { status: 409, detail }) if detail == "no pane 4"),
@@ -2363,7 +2416,7 @@ mod tests {
     fn what_the_machine_says_comes_through() {
         let (port, served) =
             machine(|_, _| (409, r#"{"error":"session gone does not run"}"#.to_owned()));
-        let reply = plain("127.0.0.1", port, TOKEN).send(None, "gone", 0, "x", false);
+        let reply = plain("127.0.0.1", port, TOKEN).send(None, "gone", 0, "x", false, false);
         served.join().unwrap();
         let error = reply.unwrap_err();
         assert_eq!(
@@ -2505,7 +2558,7 @@ mod tests {
         let client = plain("192.0.2.7", 4657, TOKEN);
         assert_eq!(client.state(), Err(refused.clone()));
         assert_eq!(
-            client.send(None, "main", 0, "x", true),
+            client.send(None, "main", 0, "x", true, false),
             Err(refused.clone())
         );
         let link = PairLink {
@@ -2548,7 +2601,7 @@ mod tests {
             )
         });
         let client = plain("127.0.0.1", port, TOKEN);
-        let error = client.send(None, "main", 0, "x", true).unwrap_err();
+        let error = client.send(None, "main", 0, "x", true, false).unwrap_err();
         let (head, body) = served.join().unwrap();
         assert!(!format!("{error} {error:?}").contains(TOKEN), "{error:?}");
         assert!(format!("{error}").contains(REDACTED), "{error}");

@@ -65,6 +65,8 @@ class InputShapeTest {
 
             override fun phoneSize(on: Boolean) = Unit
 
+            override fun talk(on: Boolean) = Unit
+
             override fun showLayout(on: Boolean) = Unit
 
             override fun switchTo(pane: Pane) = Unit
@@ -88,7 +90,7 @@ class InputShapeTest {
         compose.setContent {
             ImkrTheme {
                 field = MaterialTheme.colorScheme.surfaceContainerHigh
-                Box(Modifier.width(412.dp)) { Input(draft, false, dictation, actions) }
+                Box(Modifier.width(412.dp)) { Input(draft, PaneUiState(dictation = dictation), actions) }
             }
         }
         compose.waitForIdle()

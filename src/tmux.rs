@@ -343,6 +343,7 @@ fn run_one(command: &[String]) -> Result<()> {
                 // Agents drive the shim (Claude Code's teams): no rights
                 // through it either.
                 no_rights: true,
+                no_dialog: false,
                 from: Some(match crate::protocol::caller() {
                     Some(caller) => format!("{caller} (tmux send-keys)"),
                     None => "tmux send-keys".to_owned(),

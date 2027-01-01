@@ -83,6 +83,19 @@
   with two helper agents asking at once, `imkr conversation` could name the command of the other
   one. What is left out says how much it is: a long command keeps its end, and the inbox leaves
   rows out of the middle of its box, no longer at the top without a word.
+- The Android and the iPhone app show what an agent and its user said in the terminal's place
+  (#12302), by a switch at the end of the windows' row of a pane with an agent: the words formatted,
+  what the agent did in one line that unfolds to each step, its command, result and changed lines,
+  and the whole of what it waits for. The terminal stays what a pane opens with; the choice is kept
+  for each pane. Needs this version of imkr on the machine too; an older one says so and offers the
+  terminal. While the agent waits for an answer, its dialog shows in the terminal only and no key
+  goes to the pane from the conversation, which the machine checks as well, for the moment a
+  dialog comes up. Nor does it type from there where it does not see the agent's input line: in a pane
+  of a few rows, and with every agent but Claude Code and Codex, whose line and dialogs imkr does not
+  know. That goes from the terminal. **Update imkr on your machines before
+  the app:** the machine the phone is paired with ignores this check while its imkr is older, one
+  behind it types nothing and says it is too old. Scrolled up, a line says what waits. A link in an agent's
+  words, here and in the answers, shows its address before it opens.
 - `GET /api/conversation` and `/api/conversation/live` take `brief=1` for the apps: without tool
   results and changed lines, at most 60 entries at once; `entry=N` gives one of them whole.
 - Several Codex at once report for the right pane (#2079). Since 0.175 they share a background

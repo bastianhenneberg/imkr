@@ -70,6 +70,7 @@ class ClosingTest {
                                     DICTATION_BYTES,
                                     SavedStateHandle(),
                                     FakeDrafts(),
+                                    FakeTalkChoice(),
                                 )
                             PaneViewModel(it, main.dispatcher, at, phone, leaving)
                         },

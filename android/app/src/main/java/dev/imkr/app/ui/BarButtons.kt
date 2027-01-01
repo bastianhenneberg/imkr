@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.OutlinedIconToggleButton
 import androidx.compose.material3.PlainTooltip
@@ -43,16 +44,27 @@ fun BarButton(
     }
 }
 
-/** A switch of a top bar, as [BarButton]: outlined while off, filled while [checked]. */
+/** A switch of a top bar, as [BarButton]: outlined while off, in the accent's colour while [checked]. */
 @Composable
 fun BarToggle(
     @DrawableRes icon: Int,
     label: String,
     checked: Boolean,
+    modifier: Modifier = Modifier,
     onChange: (Boolean) -> Unit,
 ) {
     Tipped(label) {
-        OutlinedIconToggleButton(checked = checked, onCheckedChange = onChange) {
+        OutlinedIconToggleButton(
+            checked = checked,
+            onCheckedChange = onChange,
+            modifier = modifier,
+            // Said here: Material's own depend on which kind of switch the app drew first.
+            colors =
+                IconButtonDefaults.outlinedIconToggleButtonColors(
+                    checkedContainerColor = Color.Transparent,
+                    checkedContentColor = Honey.accent,
+                ),
+        ) {
             Icon(painterResource(icon), contentDescription = label)
         }
     }

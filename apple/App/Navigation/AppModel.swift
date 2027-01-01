@@ -36,14 +36,18 @@ final class AppModel {
     let launches: Launches
     /// The panes' drafts: forgotten with the pairing.
     private let drafts: any DraftStore
+    /// The panes that show their conversation: forgotten with the pairing.
+    private let talks: any TalkChoice
 
     init(
         core: any Core, store: any PairingStore, noticeStore: any NoticeStore = DefaultsNoticeStore(),
-        notifications: any Notifications = LocalNotifications(), drafts: any DraftStore = FileDraftStore.shared
+        notifications: any Notifications = LocalNotifications(), drafts: any DraftStore = FileDraftStore.shared,
+        talks: any TalkChoice = DefaultsTalkChoice()
     ) {
         self.core = core
         self.store = store
         self.drafts = drafts
+        self.talks = talks
         let notices = NoticesModel(core: core, store: noticeStore, notifications: notifications)
         self.notices = notices
         launches = Launches { launch in Task { await notices.launched(launch) } }
@@ -81,6 +85,7 @@ final class AppModel {
         do {
             try await Blocking.run { [store] in try store.forget() }
             drafts.forgetAll()
+            talks.forgetAll()
             launches.clear()
             problem = nil
             pairAgain = reason

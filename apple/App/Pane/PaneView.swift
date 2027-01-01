@@ -9,6 +9,7 @@ struct PaneView: View {
     let onUnpaired: () -> Void
     @State private var model: PaneModel
     @State private var notes: NotesModel
+    @State private var talk: TalkModel
     @State private var noting = false
     @State private var fit: PaneFit?
     @State private var zoom = PaneZoom()
@@ -24,18 +25,21 @@ struct PaneView: View {
         self.onUnpaired = onUnpaired
         self.access = access
         _model = State(initialValue: PaneModel(core: core, paired: paired, address: address))
+        _talk = State(initialValue: TalkModel(core: core, paired: paired, address: address))
         _notes = State(initialValue: NotesModel(client: core.client(paired), address: address))
     }
 
-    /// What the watch depends on: a new size, or "Phone size" switched, watch again.
+    /// What the watch depends on: a new size, or "Phone size" switched, watch again; the conversation, not at all.
     private struct Watching: Equatable {
         let fit: PaneFit?
         let phoneSize: Bool
+        let talking: Bool
     }
 
     var body: some View {
         let model = model
         let notes = notes
+        let talk = talk
         let counted = notesWaiting(read: nil, session: heading.session, pane: heading.pane)
         var shown = heading
         shown.notes = notesWaiting(read: notes.open, session: heading.session, pane: heading.pane)
@@ -45,7 +49,8 @@ struct PaneView: View {
             state: PaneState(
                 shown: model.shown, readProblem: model.readProblem, sendProblem: model.sendProblem,
                 scrollProblem: model.wheel.problem, sending: model.sending, phoneSize: model.phoneSize,
-                scrolledBack: model.wheel.back, dictation: model.dictation.state),
+                scrolledBack: model.wheel.back, dictation: model.dictation.state,
+                talk: model.talking ? talk.state : nil),
             draft: $model.draft, zoom: $zoom, cursor: $model.cursor,
             actions: PaneActions(
                 fit: { fit = $0 },
@@ -55,6 +60,12 @@ struct PaneView: View {
                 phoneSize: { on in Task { await model.setPhoneSize(on) } },
                 wheel: { model.wheel.turn($0) },
                 toEnd: { model.wheel.toEnd() },
+                talk: { model.setTalking($0) },
+                talked: TalkActions(
+                    older: { Task { await talk.older() } },
+                    open: { order in Task { await talk.open(order) } },
+                    shut: { talk.shut() },
+                    terminal: { model.setTalking(false) }),
                 notes: {
                     noting = true
                     Task { await notes.refresh() }
@@ -77,7 +88,9 @@ struct PaneView: View {
                 actions: NotesActions(
                     add: { Task { await notes.add() } },
                     send: { index in Task { await notes.send(index) } },
-                    remove: { index in Task { await notes.remove(index) } }))
+                    remove: { index in Task { await notes.remove(index) } })
+            )
+            .privacyCover()
         }
         .task {
             await notes.refresh()
@@ -96,7 +109,7 @@ struct PaneView: View {
             // and what was said goes into the draft (never into the pane by itself).
             if phase != .active { model.dictation.take(.leave) }
         }
-        .task(id: Watching(fit: fit, phoneSize: model.phoneSize)) {
+        .task(id: Watching(fit: fit, phoneSize: model.phoneSize, talking: model.talking)) {
             guard let fit else { return }
             // A keyboard opens and folds away in steps: watched again once the size rests.
             if model.screen != nil {
@@ -105,7 +118,10 @@ struct PaneView: View {
             }
             await model.watch(fit: fit)
         }
-        .onChange(of: model.unpaired) { _, gone in
+        .task(id: model.talking) {
+            if model.talking { await talk.follow() }
+        }
+        .onChange(of: model.unpaired || talk.unpaired) { _, gone in
             if gone { onUnpaired() }
         }
         .onDisappear {
@@ -145,6 +161,8 @@ struct PaneState {
     var scrolledBack = 0
     /// The microphone in the input: shown or not, recording, and what to say.
     var dictation = DictationState()
+    /// The conversation in the terminal's place, if it is what shows.
+    var talk: TalkState?
 }
 
 /// Where the pane screen goes from here, and what it changes in its session.
@@ -175,6 +193,10 @@ struct PaneActions {
     var wheel: (Int) -> Void = { _ in }
     /// Back to the end of what the pane's program scrolled back.
     var toEnd: () -> Void = {}
+    /// The conversation in the terminal's place, or the terminal again.
+    var talk: (Bool) -> Void = { _ in }
+    /// What the conversation asks for.
+    var talked = TalkActions()
     /// Opens the pane's notepad.
     var notes: () -> Void = {}
     var microphone = MicrophoneActions()
@@ -183,7 +205,8 @@ struct PaneActions {
 
 /// What the pane screen shows, from plain values: over the pane, once its
 /// session is known, the session's windows and the layout of its window
-/// (`Switcher`); the text (a spinner until it comes), the machine's or the
+/// (`Switcher`), and where an agent runs the switch between the terminal and
+/// the conversation (`TalkSwitch`); the text (a spinner until it comes), the machine's or the
 /// connection's words, the key bar and the input line, in imkr's colours. In
 /// the bar: the title and how many other sessions wait for the person, the
 /// switch that shows the window's layout (when the window has more than one
@@ -198,16 +221,26 @@ struct PaneScreenView: View {
     var actions = PaneActions()
     @ScaledMetric(relativeTo: .body) private var fontSize = PaneFont.readable
     @State private var asked: CloseTarget?
+    /// Kept while the terminal shows.
+    @State private var place = TalkPlace()
 
     var body: some View {
         VStack(spacing: 0) {
             if let session = heading.session {
-                Switcher(session: session, current: heading.pane, layout: heading.layout) { pane in
-                    actions.moves.switchTo(pane)
+                HStack(alignment: .top, spacing: 0) {
+                    Switcher(session: session, current: heading.pane, layout: heading.layout) { pane in
+                        actions.moves.switchTo(pane)
+                    }
+                    // Once chosen it stays, or there would be no way back when the agent ends.
+                    if state.talk != nil || session.hasAgent(heading.pane) {
+                        TalkSwitch(talking: state.talk != nil, onTalk: actions.talk)
+                    }
                 }
             }
             Group {
-                if let shown = state.shown {
+                if let talk = state.talk {
+                    TalkView(state: talk, place: $place, actions: actions.talked)
+                } else if let shown = state.shown {
                     ZStack(alignment: .bottomTrailing) {
                         PaneCanvas(
                             shown: shown, zoom: $zoom, fontSize: fontSize, onFit: actions.fit,
@@ -236,7 +269,8 @@ struct PaneScreenView: View {
                 problems
                 DictationLine(dictation: state.dictation)
                 InputBar(
-                    draft: $draft, cursor: cursor, sending: state.sending, dictation: state.dictation,
+                    draft: $draft, cursor: cursor, sending: state.sending,
+                    typing: state.talk?.typing ?? true, dictation: state.dictation,
                     onKey: actions.key, onSend: actions.send, onDirect: actions.direct,
                     microphone: actions.microphone)
             }
@@ -268,7 +302,10 @@ struct PaneScreenView: View {
     @ViewBuilder
     private var problems: some View {
         let said = [
-            state.readProblem.map { String(localized: "Not up to date: \($0)") },
+            // Of the terminal, which is not read while the conversation shows.
+            state.readProblem.flatMap { state.talk == nil ? $0 : nil }.map {
+                String(localized: "Not up to date: \($0)")
+            },
             state.sendProblem,
             state.scrollProblem.map { String(localized: "Not scrolled: \($0)") },
             heading.changeProblem.map { String(localized: "Not done: \($0)") },
@@ -306,19 +343,22 @@ struct PaneScreenView: View {
                 .accessibilityIdentifier("pane.layout")
             }
             NotesButton(count: heading.notes, onTap: actions.notes)
-            Toggle(
-                isOn: Binding(
-                    get: { state.phoneSize },
-                    set: { on in
-                        // The place in the text means something else at the other size: start over.
-                        zoom.reset()
-                        actions.phoneSize(on)
-                    })
-            ) {
-                Label("Phone size", systemImage: "iphone")
+            // The terminal's: nothing to choose while the conversation shows.
+            if state.talk == nil {
+                Toggle(
+                    isOn: Binding(
+                        get: { state.phoneSize },
+                        set: { on in
+                            // The place in the text means something else at the other size: start over.
+                            zoom.reset()
+                            actions.phoneSize(on)
+                        })
+                ) {
+                    Label("Phone size", systemImage: "iphone")
+                }
+                .toggleStyle(.button)
+                .accessibilityIdentifier("pane.phoneSize")
             }
-            .toggleStyle(.button)
-            .accessibilityIdentifier("pane.phoneSize")
             PaneMenu(heading: heading, onAnswers: actions.moves.answers, onSplit: actions.moves.split) { asked = $0 }
         }
     }
@@ -382,24 +422,6 @@ private struct NotesButton: View {
             count == 1 ? Text("Notepad, 1 note waiting") : Text("Notepad, \(String(count)) notes waiting")
         )
         .accessibilityIdentifier("pane.notes")
-    }
-}
-
-/// Back to the end of the pane's text, under the thumb.
-private struct ToEnd: View {
-    let onTap: () -> Void
-
-    var body: some View {
-        Button(action: onTap) {
-            Image(systemName: "arrow.down")
-                .font(.system(size: 17, weight: .semibold))
-                .frame(width: 40, height: 40)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Honey.subtle.color))
-                .foregroundStyle(Honey.accent.color)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("To the end")
-        .accessibilityIdentifier("pane.toEnd")
     }
 }
 

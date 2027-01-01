@@ -667,6 +667,9 @@ pub enum Request {
         /// those keys as unknown.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         for_the_user: bool,
+        /// As with `Send`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_dialog: bool,
     },
     /// Turns the wheel `lines` notches over pane `pane` for its program,
     /// positive up to older lines, if it takes the mouse: how a phone
@@ -697,6 +700,12 @@ pub enum Request {
         /// the tmux shim do not.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         no_rights: bool,
+        /// Refuse, typing nothing, while the pane's agent waits, as
+        /// `conversation::Shown::state` tells it: who types from a
+        /// conversation does not see the dialog that would take the keys.
+        /// An older server ignores it and types.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_dialog: bool,
         /// Who types, as an address (`claude@laptop:imkr/2`) or a
         /// description, for the log `imkr mail` shows: `send`
         /// was the one way into a pane that left no trace.

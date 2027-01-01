@@ -52,6 +52,9 @@ pub fn send(args: &[String]) -> Result<()> {
     // type the user's answer on another machine over ssh, where the answer
     // would otherwise count as an agent's and be refused at a rights question.
     let for_the_user = take_flag(&mut rest, "--for-the-user");
+    // Nor this one: `imkr remote` passes it on for what is typed in a
+    // conversation, which does not show a dialog of the agent.
+    let no_dialog = take_flag(&mut rest, "--no-dialog");
     // Named keys for a menu or dialog; several as `--key a,b` or
     // `--key a --key b`.
     let mut keys = Vec::new();
@@ -92,6 +95,7 @@ pub fn send(args: &[String]) -> Result<()> {
             keys: keys.clone(),
             from: Some(from),
             for_the_user,
+            no_dialog,
         })
         .map_err(|e| anyhow::anyhow!(older_without_keys(&e.to_string())))?;
         println!("typed {} into pane {pane}", keys.join(" "));
@@ -121,6 +125,7 @@ pub fn send(args: &[String]) -> Result<()> {
         guard: !append,
         clear: false,
         no_rights: !for_the_user,
+        no_dialog,
         from: Some(from),
     })?;
     if !append && reply.get("guarded").is_none() {
@@ -181,6 +186,7 @@ fn clear_input(pane: PaneId, from: &str) -> Result<()> {
             guard: false,
             clear: true,
             no_rights: true,
+            no_dialog: false,
             from: Some(from.to_owned()),
         })?;
         let Some(standing) = reply.get("input") else {

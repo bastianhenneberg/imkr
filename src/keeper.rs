@@ -959,6 +959,7 @@ pub fn keeper(args: &[String], host: Option<String>) -> Result<()> {
             guard: false,
             clear: false,
             no_rights: true,
+            no_dialog: false,
             from: Some(format!("imkr keeper ({})", crate::cli::own_address())),
         },
     )?;

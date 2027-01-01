@@ -24,6 +24,11 @@ final class PaneModel {
     private(set) var unpaired = false
     /// The pane takes the phone's size ("Phone size"), kept for the next pane.
     private(set) var phoneSize: Bool
+    /// The conversation shows in the terminal's place, kept for this pane. The
+    /// terminal is not watched then. What is typed meanwhile says so (`noDialog`)
+    /// as it is typed: a dialog of the agent is not seen here, and the machine
+    /// refuses while there is one.
+    private(set) var talking: Bool
     /// What is typed into the input line, not sent yet; kept in `drafts`, for
     /// when iOS ends the app in the background.
     var draft = "" {
@@ -43,6 +48,7 @@ final class PaneModel {
     @ObservationIgnored private let paired: Paired
     @ObservationIgnored private let client: any ImkrClientProtocol
     @ObservationIgnored private let sizes: any PhoneSizeStore
+    @ObservationIgnored private let talks: any TalkChoice
     @ObservationIgnored private let drafts: any DraftStore
     @ObservationIgnored private let draftKey: String
     /// The machine can watch a pane; false once it said it is too old.
@@ -55,18 +61,20 @@ final class PaneModel {
 
     init(
         core: any Core, paired: Paired, address: PaneAddress, sizes: any PhoneSizeStore = DefaultsPhoneSizeStore(),
-        drafts: any DraftStore = FileDraftStore.shared, microphone: any Microphone = Microphones.microphone,
-        awake: any Awake = PhoneAwake()
+        talks: any TalkChoice = DefaultsTalkChoice(), drafts: any DraftStore = FileDraftStore.shared,
+        microphone: any Microphone = Microphones.microphone, awake: any Awake = PhoneAwake()
     ) {
         self.core = core
         self.paired = paired
         self.address = address
         self.sizes = sizes
+        self.talks = talks
         self.drafts = drafts
         draftKey = paneDraftKey(paired, address)
         let client = core.client(paired)
         self.client = client
         phoneSize = sizes.load()
+        talking = talks.load(address)
         dictation = Dictation(
             client: client, microphone: microphone,
             limitBytes: core.dictationLimitSeconds() * Recording.bytesPerSecond, awake: awake)
@@ -81,8 +89,8 @@ final class PaneModel {
                 return .failure(error)
             }
         }
-        typist = Typist(typed: { [weak self] in self?.reread = true }) { [weak self] run in
-            await self?.typeStraight(run) ?? false
+        typist = Typist(typed: { [weak self] in self?.reread = true }) { [weak self] run, noDialog in
+            await self?.typeStraight(run, noDialog: noDialog) ?? false
         }
         dictation.insert = { [weak self] text in self?.dictated(text) }
         draft = drafts.load(draftKey)
@@ -108,8 +116,13 @@ final class PaneModel {
     }
 
     /// Watches the pane, at this device's size `fit` while "Phone size" is
-    /// on, until the calling task is cancelled.
+    /// on, until the calling task is cancelled; not while the conversation shows.
     func watch(fit: PaneFit?, retryAfter: Double = 2) async {
+        if talking {
+            // Nobody looks at the terminal: the pane has its own size back.
+            await release()
+            return
+        }
         let asked = phoneSize ? fit : nil
         // Asked for even when nothing comes: the machine may have taken it.
         held = held || asked != nil
@@ -169,12 +182,20 @@ final class PaneModel {
         if !on { await release() }
     }
 
+    /// The conversation or the terminal, kept for this pane.
+    func setTalking(_ on: Bool) {
+        talking = on
+        talks.save(address, on)
+    }
+
     /// Types the draft, followed by Enter if `enter`; emptied when it went, unless it changed meanwhile.
     func send(enter: Bool = true) async {
         let text = draft
         guard !text.isEmpty else { return }
+        let noDialog = talking
         let sent = await typing { client, at in
-            try client.send(host: at.host, session: at.session, pane: at.pane, text: text, enter: enter)
+            try client.send(
+                host: at.host, session: at.session, pane: at.pane, text: text, enter: enter, noDialog: noDialog)
         }
         // Not what was typed meanwhile.
         if sent && draft == text { draft = "" }
@@ -182,14 +203,15 @@ final class PaneModel {
 
     /// Types a key of the key bar.
     func type(_ key: PaneKey) async {
+        let noDialog = talking
         await typing { client, at in
-            try client.keys(host: at.host, session: at.session, pane: at.pane, keys: [key])
+            try client.keys(host: at.host, session: at.session, pane: at.pane, keys: [key], noDialog: noDialog)
         }
     }
 
     /// Types what the keyboard gives straight into the pane, in its order.
     func direct(_ typed: [Typed]) {
-        typist?.type(typed)
+        typist?.type(typed, noDialog: talking)
     }
 
     /// One thing typed at a time: a second tap while the first is under way is dropped.
@@ -214,15 +236,18 @@ final class PaneModel {
     }
 
     /// Typed straight in: its order kept by the `Typist`, not held up by the draft being sent.
-    private func typeStraight(_ run: Typed) async -> Bool {
+    private func typeStraight(_ run: Typed, noDialog: Bool) async -> Bool {
         do {
             try await Blocking.run { [client, address] in
                 switch run {
                 case .text(let text):
                     try client.send(
-                        host: address.host, session: address.session, pane: address.pane, text: text, enter: false)
+                        host: address.host, session: address.session, pane: address.pane, text: text, enter: false,
+                        noDialog: noDialog)
                 case .keys(let keys):
-                    try client.keys(host: address.host, session: address.session, pane: address.pane, keys: keys)
+                    try client.keys(
+                        host: address.host, session: address.session, pane: address.pane, keys: keys,
+                        noDialog: noDialog)
                 }
             }
             sendProblem = nil

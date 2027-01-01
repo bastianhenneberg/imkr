@@ -66,12 +66,13 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Unpaired: what is being started there is no longer listed, drafts for its
-     * panes go, the distributor
+     * panes and the choice of their view go, the distributor
      * forgets this app, the live connection ends, and no notification is told any more.
      */
     private fun forgotten(paired: Paired) {
         graph.launches.clear()
         graph.drafts.clear()
+        graph.talks.clear()
         graph.live.stop()
         graph.push.unregister(this)
         graph.pushes.unpaired(paired)

@@ -4,20 +4,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -35,24 +30,35 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import dev.imkr.app.ui.AskingLinks
 import dev.imkr.app.ui.Honey
+import dev.imkr.app.ui.edge
 import uniffi.imkr_mobile.TextBlock
 import uniffi.imkr_mobile.TextRow
 import uniffi.imkr_mobile.TextSpan
 
-/** An agent's text on the phone: its headings, lists, code, quotes and tables, wrapped to the width. */
+/**
+ * An agent's text on the phone: its headings, lists, code, quotes and tables, wrapped to the width. Code
+ * keeps its columns and scrolls sideways, or is [wrapped] too where nothing may stay out of sight.
+ */
 @Composable
 fun TextBlocks(
     blocks: List<TextBlock>,
     modifier: Modifier = Modifier,
+    wrapped: Boolean = false,
 ) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        blocks.forEach { Block(it) }
+    AskingLinks {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            blocks.forEach { Block(it, wrapped) }
+        }
     }
 }
 
 @Composable
-private fun Block(block: TextBlock) {
+private fun Block(
+    block: TextBlock,
+    wrapped: Boolean,
+) {
     val body = MaterialTheme.typography.bodyLarge
     when (block) {
         is TextBlock.Heading -> {
@@ -77,24 +83,21 @@ private fun Block(block: TextBlock) {
         }
 
         is TextBlock.Quote -> {
-            Row(Modifier.height(IntrinsicSize.Min)) {
-                VerticalDivider(Modifier.fillMaxHeight().width(3.dp), thickness = 3.dp, color = Honey.subtle)
-                Text(styled(block.spans), style = body, color = Honey.muted, modifier = Modifier.padding(start = 12.dp))
-            }
+            Text(styled(block.spans), style = body, color = Honey.muted, modifier = Modifier.edge(Honey.subtle))
         }
 
         is TextBlock.Code -> {
-            // As it is, in its columns: scrolled sideways, not wrapped.
+            val sideways = if (wrapped) Modifier else Modifier.horizontalScroll(rememberScrollState())
             Text(
                 block.text,
                 fontFamily = FontFamily.Monospace,
                 style = MaterialTheme.typography.bodyMedium,
-                softWrap = false,
+                softWrap = wrapped,
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .background(Honey.surface, BOX)
-                        .horizontalScroll(rememberScrollState())
+                        .then(sideways)
                         .padding(12.dp),
             )
         }
@@ -143,7 +146,7 @@ private fun TableRow(
     }
 }
 
-/** [spans] in their looks; a link opens in the phone's browser. */
+/** [spans] in their looks; a link asks before it opens ([AskingLinks]). */
 internal fun styled(spans: List<TextSpan>): AnnotatedString =
     buildAnnotatedString {
         for (span in spans) {

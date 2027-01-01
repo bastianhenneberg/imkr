@@ -35,7 +35,9 @@ struct AppModelTests {
         store.stored.set(paired)
         let drafts = FakeDraftStore()
         drafts.save(paneDraftKey(paired, address), "half a thought")
-        let app = AppModel(core: FakeCore(), store: store, drafts: drafts)
+        let talks = FakeTalkChoice()
+        talks.save(address, true)
+        let app = AppModel(core: FakeCore(), store: store, drafts: drafts, talks: talks)
         await app.load()
         let asked = NewSession(host: nil, dir: "~/site", name: nil, starts: .shell, message: nil)
         _ = app.launches.begin(asked, machine: "workstation", client: FakeClient())
@@ -43,6 +45,7 @@ struct AppModelTests {
         #expect(app.launches.all.isEmpty)
         #expect(store.stored.get == nil)
         #expect(drafts.stored.get.isEmpty, "no draft kept for the machine left")
+        #expect(talks.stored.get.isEmpty, "nor which of its panes show the conversation")
         #expect(app.phase == .unpaired)
     }
 

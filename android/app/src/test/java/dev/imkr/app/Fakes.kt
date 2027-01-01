@@ -4,6 +4,7 @@ import dev.imkr.app.core.Client
 import dev.imkr.app.core.Core
 import dev.imkr.app.core.Live
 import dev.imkr.app.core.StateFeed
+import dev.imkr.app.core.TalkFeed
 import dev.imkr.app.core.Watch
 import dev.imkr.app.notify.NoticeChoice
 import dev.imkr.app.notify.NoticeStore
@@ -18,6 +19,9 @@ import dev.imkr.app.pane.PhoneSizeStore
 import dev.imkr.app.sessions.FoldStore
 import dev.imkr.app.sessions.ListFilter
 import dev.imkr.app.sessions.STATE_ORDER
+import dev.imkr.app.talk.TalkChoice
+import dev.imkr.app.talk.said
+import dev.imkr.app.talk.talk
 import kotlinx.coroutines.delay
 import uniffi.imkr_mobile.AgentDot
 import uniffi.imkr_mobile.AgentState
@@ -51,6 +55,9 @@ import uniffi.imkr_mobile.Session
 import uniffi.imkr_mobile.SessionBoard
 import uniffi.imkr_mobile.StartedSession
 import uniffi.imkr_mobile.State
+import uniffi.imkr_mobile.Talk
+import uniffi.imkr_mobile.TalkUpdate
+import uniffi.imkr_mobile.TalkWatch
 import uniffi.imkr_mobile.TalkWhole
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -447,6 +454,22 @@ class FakeDrafts : Drafts {
     override fun clear() = kept.clear()
 }
 
+/** The panes that show the conversation, kept in memory. */
+class FakeTalkChoice : TalkChoice {
+    val chosen = mutableSetOf<PaneAddress>()
+
+    override fun of(at: PaneAddress): Boolean = at in chosen
+
+    override fun choose(
+        at: PaneAddress,
+        talk: Boolean,
+    ) {
+        if (talk) chosen += at else chosen -= at
+    }
+
+    override fun clear() = chosen.clear()
+}
+
 /** Folds kept in memory, as preferences keep them across restarts. */
 class FakePhoneSizeStore(
     var on: Boolean = true,
@@ -496,13 +519,8 @@ class FakeClient : Client {
     /** What `send` and `keys` typed, text or keys, in the order they were called. */
     val inOrder = mutableListOf<Any>()
 
-    /** No screen of the app asks for an entry of a conversation yet. */
-    override fun talkEntry(
-        host: String?,
-        session: String,
-        pane: ULong,
-        order: ULong,
-    ): TalkWhole = error("no conversation here")
+    /** Which of these calls said that no dialog is seen where it was typed. */
+    val saidNoDialog = mutableListOf<Boolean>()
 
     override fun state(): State {
         calls++
@@ -515,8 +533,10 @@ class FakeClient : Client {
         pane: ULong,
         text: String,
         enter: Boolean,
+        noDialog: Boolean,
     ) {
         sent += listOf(host, session, pane, text, enter)
+        saidNoDialog += noDialog
         inOrder += text
         typing()
     }
@@ -526,8 +546,10 @@ class FakeClient : Client {
         session: String,
         pane: ULong,
         keys: List<PaneKey>,
+        noDialog: Boolean,
     ) {
         keyed += listOf(host, session, pane, keys)
+        saidNoDialog += noDialog
         inOrder.add(keys)
         typing()
     }
@@ -572,6 +594,33 @@ class FakeClient : Client {
             stateFeeds += it
             watchingState(it)
         }
+
+    /** The conversations followed, and what the machine sends on each: as an old one unless set. */
+    val talkFeeds = mutableListOf<FakeTalkFeed>()
+    var talking: (FakeTalkFeed) -> Unit = { it.updates.put(FakeTalkFeed.TOO_OLD) }
+
+    /** What the machine has from before. */
+    var olderTalk: () -> Talk = { talk() }
+
+    override fun watchTalk(
+        host: String?,
+        session: String,
+        pane: ULong,
+    ): TalkFeed = FakeTalkFeed(this)
+
+    /** The rows and steps asked for whole, and the answer. */
+    val opened = mutableListOf<ULong>()
+    var entry: () -> TalkWhole = { TalkWhole.Row(listOf(said(1, "all of it"))) }
+
+    override fun talkEntry(
+        host: String?,
+        session: String,
+        pane: ULong,
+        order: ULong,
+    ): TalkWhole {
+        opened += order
+        return entry()
+    }
 
     /** The size asked for with each read, in step with [reads]. */
     val fits = mutableListOf<PaneFit?>()
@@ -920,3 +969,46 @@ class FakeMicrophone : Microphone {
 
 /** Two minutes at the microphone's rate, as the core limits a recording. */
 const val DICTATION_BYTES = 120 * Microphone.BYTES_PER_SECOND
+
+/**
+ * A conversation followed: each [goOn] is a connection of its own, noted in
+ * the client's `talkFeeds`, and gives what is put into [updates] one after the
+ * other, waiting for more or for `stop` as the core does.
+ */
+class FakeTalkFeed(
+    private val client: FakeClient,
+) : TalkFeed {
+    val updates = LinkedBlockingQueue<() -> TalkUpdate?>()
+
+    @Volatile var stopped = false
+
+    @Volatile var closed = false
+
+    override fun goOn(): TalkFeed =
+        FakeTalkFeed(client).also {
+            client.talkFeeds += it
+            client.talking(it)
+        }
+
+    override fun again(): TalkWatch = error("the app goes on with goOn")
+
+    override fun next(): TalkUpdate? = updates.take().invoke()
+
+    override fun older(): Talk = client.olderTalk()
+
+    override fun stop() {
+        stopped = true
+        updates.put { null }
+    }
+
+    override fun close() {
+        closed = true
+    }
+
+    companion object {
+        /** A machine whose imkr has no /api/conversation. */
+        val TOO_OLD: () -> TalkUpdate? = {
+            throw ClientException.Server(404u, "the machine's imkr is too old to tell a conversation")
+        }
+    }
+}

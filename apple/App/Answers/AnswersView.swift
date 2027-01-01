@@ -75,6 +75,7 @@ struct AnswersContent: View {
                 NavigationStack {
                     WholeAnswer(model: model, answer: answer) { whole = false }
                 }
+                .privacyCover()
             }
         }
     }

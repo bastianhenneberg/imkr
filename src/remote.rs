@@ -2585,6 +2585,40 @@ struct Send {
     text: String,
     #[serde(default)]
     enter: bool,
+    /// Typed in a conversation, where a dialog of the agent is not seen:
+    /// not while it waits. An older app does not say.
+    #[serde(default)]
+    no_dialog: bool,
+}
+
+/// Said to `imkr send` on another machine for `Send::no_dialog`. An imkr
+/// there that does not know it refuses, and types nothing.
+const NO_DIALOG: &str = "--no-dialog";
+
+/// What `imkr` is asked on the other machine of `send`, its text on stdin.
+fn send_there<'a>(send: &'a Send, pane: &'a str, from: &'a str) -> Vec<&'a str> {
+    // `--append`: typed as on this machine, where the page types
+    // keys and does not refuse. An older imkr there
+    // takes the two options for text and drops them with `--stdin`.
+    let mut args = vec![
+        "-s",
+        &send.session,
+        "send",
+        "--stdin",
+        "--append",
+        "--for-the-user",
+        "--from",
+        from,
+        "--pane",
+        pane,
+    ];
+    if !send.enter {
+        args.push("--no-enter");
+    }
+    if send.no_dialog {
+        args.push(NO_DIALOG);
+    }
+    args
 }
 
 /// Types into a pane of a session here, see `Request::Send`.
@@ -2595,26 +2629,8 @@ fn send(body: &[u8]) -> Response {
     if let Some(host) = &send.host {
         let reply = known_machine(host, &send.session).and_then(|()| {
             let pane = send.pane.to_string();
-            // `--append`: typed as on this machine, where the page types
-            // keys and does not refuse. An older imkr there
-            // takes the two options for text and drops them with `--stdin`.
             let from = format!("imkr remote at {}", crate::protocol::machine_name());
-            let mut args = vec![
-                "-s",
-                &send.session,
-                "send",
-                "--stdin",
-                "--append",
-                "--for-the-user",
-                "--from",
-                &from,
-                "--pane",
-                &pane,
-            ];
-            if !send.enter {
-                args.push("--no-enter");
-            }
-            ssh_output(host, &args, &send.text)
+            ssh_output(host, &send_there(&send, &pane, &from), &send.text)
         });
         return match reply {
             Ok(_) => Response::json(&serde_json::json!({})),
@@ -2632,6 +2648,7 @@ fn send(body: &[u8]) -> Response {
                 clear: false,
                 // The user types on the page: theirs to answer.
                 no_rights: false,
+                no_dialog: send.no_dialog,
                 from: Some("imkr remote".to_owned()),
             },
         )
@@ -3095,6 +3112,34 @@ struct TypeKeys {
     session: String,
     pane: PaneId,
     keys: Vec<String>,
+    /// As in `Send`.
+    #[serde(default)]
+    no_dialog: bool,
+}
+
+/// What `imkr` is asked on the other machine of `keys`, called `names`.
+fn keys_there<'a>(
+    keys: &'a TypeKeys,
+    pane: &'a str,
+    names: &'a str,
+    from: &'a str,
+) -> Vec<&'a str> {
+    let mut args = vec![
+        "-s",
+        &keys.session,
+        "send",
+        "--for-the-user",
+        "--from",
+        from,
+        "--pane",
+        pane,
+        "--key",
+        names,
+    ];
+    if keys.no_dialog {
+        args.push(NO_DIALOG);
+    }
+    args
 }
 
 /// Types named keys into a pane (`Request::Keys`), as the user: the app's
@@ -3121,19 +3166,7 @@ fn keys(body: &[u8]) -> Response {
             let pane = keys.pane.to_string();
             let names = keys.keys.join(",");
             let from = format!("imkr remote at {}", crate::protocol::machine_name());
-            let args = [
-                "-s",
-                &keys.session,
-                "send",
-                "--for-the-user",
-                "--from",
-                &from,
-                "--pane",
-                &pane,
-                "--key",
-                &names,
-            ];
-            ssh_output(host, &args, "")
+            ssh_output(host, &keys_there(&keys, &pane, &names, &from), "")
         });
         return match reply {
             Ok(_) => Response::json(&serde_json::json!({})),
@@ -3148,6 +3181,7 @@ fn keys(body: &[u8]) -> Response {
                 keys: keys.keys,
                 from: Some("imkr remote".to_owned()),
                 for_the_user: true,
+                no_dialog: keys.no_dialog,
             },
         )
     });
@@ -6323,6 +6357,24 @@ mod tests {
             assert_eq!(reply.status, "401 Unauthorized", "{path}");
         }
         let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    /// What is typed in a conversation is marked as such on the way to
+    /// another machine too; an older app, and the terminal, do not say so.
+    #[test]
+    fn another_machine_hears_that_no_dialog_is_seen() {
+        let marked = |body: &str| {
+            let send: Send = serde_json::from_str(body).unwrap();
+            let keys: TypeKeys = serde_json::from_str(body).unwrap();
+            [
+                send_there(&send, "4", "me").contains(&"--no-dialog"),
+                keys_there(&keys, "4", "enter", "me").contains(&"--no-dialog"),
+            ]
+        };
+        let talk = r#"{"session":"work","pane":4,"text":"yes","keys":["enter"],"no_dialog":true}"#;
+        assert_eq!(marked(talk), [true; 2]);
+        let old = r#"{"session":"work","pane":4,"text":"yes","keys":["enter"]}"#;
+        assert_eq!(marked(old), [false; 2]);
     }
 
     #[test]

@@ -13,6 +13,7 @@ import dev.imkr.app.FakeClient
 import dev.imkr.app.FakeDrafts
 import dev.imkr.app.FakeMicrophone
 import dev.imkr.app.FakePhoneSizeStore
+import dev.imkr.app.FakeTalkChoice
 import dev.imkr.app.FakeWatch
 import dev.imkr.app.MainDispatcherRule
 import dev.imkr.app.core.Problem
@@ -57,7 +58,7 @@ class PaneViewModelTest {
             client,
             main.dispatcher,
             at,
-            OnThePhone(sizes, FakeMicrophone(), DICTATION_BYTES, SavedStateHandle(), drafts),
+            OnThePhone(sizes, FakeMicrophone(), DICTATION_BYTES, SavedStateHandle(), drafts, FakeTalkChoice()),
             leaving,
             pollEvery = 2.seconds,
         )
@@ -175,6 +176,31 @@ class PaneViewModelTest {
             vm.typist.type(listOf(Typed.Text("q")))
             advanceTimeBy(BATCH_MS + 1)
             assertEquals(listOf<Any>(listOf(PaneKey.ESC), "q"), client.inOrder)
+        }
+
+    @Test
+    fun `what is typed in the conversation says that no dialog is seen, also once the terminal shows again`() =
+        runTest(main.dispatcher) {
+            val vm = viewModel()
+            look(vm)
+            vm.key(PaneKey.ENTER)
+            runCurrent()
+            vm.view.talk(true)
+            runCurrent()
+            vm.key(PaneKey.ENTER)
+            runCurrent()
+            vm.draft.setTextAndPlaceCursorAtEnd("yes")
+            vm.send(enter = true)
+            vm.view.talk(false)
+            runCurrent()
+            assertEquals(listOf(false, true, true), client.saidNoDialog)
+            vm.view.talk(true)
+            vm.typist.type(listOf(Typed.Keys(listOf(PaneKey.ENTER))))
+            vm.view.talk(false)
+            advanceTimeBy(BATCH_MS + 1)
+            vm.typist.type(listOf(Typed.Text("1")))
+            advanceTimeBy(BATCH_MS + 1)
+            assertEquals(listOf(false, true, true, true, false), client.saidNoDialog)
         }
 
     @Test

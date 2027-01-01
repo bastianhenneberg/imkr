@@ -9,6 +9,8 @@ struct InputBar: View {
     @Binding var draft: String
     @Binding var cursor: Range<Int>?
     let sending: Bool
+    /// Without it the draft can be written, and nothing goes to the pane.
+    var typing = true
     var dictation = DictationState()
     let onKey: (PaneKey) -> Void
     let onSend: (Bool) -> Void
@@ -17,10 +19,10 @@ struct InputBar: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            KeyBar(enabled: !sending, onKey: onKey)
+            KeyBar(enabled: typing && !sending, onKey: onKey)
             InputLine(
-                draft: $draft, cursor: $cursor, sending: sending, dictation: dictation, onSend: onSend,
-                onDirect: onDirect, microphone: microphone)
+                draft: $draft, cursor: $cursor, sending: sending, typing: typing, dictation: dictation,
+                onSend: onSend, onDirect: onDirect, microphone: microphone)
         }
     }
 }
@@ -96,6 +98,8 @@ struct InputLine: View {
     @Binding var draft: String
     @Binding var cursor: Range<Int>?
     let sending: Bool
+    /// Without it the draft can be written, and nothing goes to the pane.
+    var typing = true
     var dictation = DictationState()
     let onSend: (Bool) -> Void
     let onDirect: ([Typed]) -> Void
@@ -123,10 +127,10 @@ struct InputLine: View {
             .accessibilityIdentifier("pane.directSwitch")
             if direct {
                 ZStack(alignment: .leading) {
-                    Text("Keys go straight to the pane")
+                    Text(typing ? "Keys go straight to the pane" : "Keys do not go to the pane now")
                         .font(.body)
                         .foregroundStyle(Honey.muted.color)
-                    DirectField(onTyped: onDirect)
+                    DirectField(onTyped: typing ? onDirect : { _ in })
                 }
                 // One line, as the text field: the keys view has no height of its own and would take all there is.
                 .frame(height: 36)
@@ -151,7 +155,7 @@ struct InputLine: View {
                         dictation: dictation, allowed: microphone.allowed, onAsk: microphone.ask,
                         onStep: microphone.step)
                 }
-                SendButton(enabled: !draft.isEmpty && !sending, sending: sending, onSend: onSend)
+                SendButton(enabled: typing && !draft.isEmpty && !sending, sending: sending, onSend: onSend)
             }
         }
         .padding(4)

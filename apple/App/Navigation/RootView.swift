@@ -16,11 +16,7 @@ struct RootView: View {
             // imkr's colours, dark like the terminal they come from (Android: ui/Theme.kt).
             .preferredColorScheme(.dark)
             .tint(Honey.accent.color)
-            .overlay {
-                if scenePhase != .active {
-                    PrivacyCover()
-                }
-            }
+            .privacyCover()
             // Notifications listen while the app runs: in front, and in the seconds after it left.
             .task(id: listening) {
                 if let paired = listening?.paired {

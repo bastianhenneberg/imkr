@@ -69,6 +69,8 @@ class DictateScreenTest {
 
             override fun phoneSize(on: Boolean) = Unit
 
+            override fun talk(on: Boolean) = Unit
+
             override fun showLayout(on: Boolean) = Unit
 
             override fun switchTo(pane: Pane) = Unit
