@@ -217,7 +217,9 @@ with characters that do not show, with signs such as `]` or `:`, or with letters
 alphabet, some of which look just like Latin ones, speaks for no user either, and its agents cannot
 write to yours: the name stands in front of what they write, where it could pass for a sender of its
 own. The same goes for one of more than 64 characters or with "the user" in it. A name with a full stop
-or another sign behind it counts as the one without. Give such a machine
+or another sign behind it counts as the one without. An umlaut or accent has to be one character: some
+programs on a Mac write `ü` as a `u` and a mark of its own, which looks the same and is refused; type the
+name anew then. Give such a machine
 another `name`. The agents of a machine that only shares its name still can write to yours. Neither
 gets anything out of the outbox here, as what is held there is held under a name; `imkr msg` says so
 when it puts a message there.
