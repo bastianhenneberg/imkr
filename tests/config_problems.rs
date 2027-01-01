@@ -164,3 +164,52 @@ fn settings_check_lists_every_line_each_time() {
     assert!(String::from_utf8_lossy(&output.stdout).contains("every setting applies"));
     assert!(!stderr(&output).contains("imkr: config:"));
 }
+
+/// #2077: a config that is not UTF-8 passed for none, unsaid, and a broken
+/// list of accounts was written anew with the one account added.
+#[test]
+fn files_that_cannot_be_read_are_said_and_left() {
+    let world = World::new("unread", "notifications = \"off\"\n");
+    let bytes = b"notifications = \"off\"\nname = \"B\xfcro\"\n";
+    std::fs::write(world.config(), bytes).unwrap();
+    let said = stderr(&world.imkr(&["msg", "x/0", "hi"]));
+    assert!(said.contains("could not read"), "{said}");
+    assert!(said.contains("the whole file is ignored"), "{said}");
+    assert!(!said.contains("every other setting applies"), "{said}");
+    let check = world.imkr(&["settings", "check"]);
+    assert!(!check.status.success());
+    assert!(stderr(&check).contains("could not read"), "{check:?}");
+    assert_eq!(std::fs::read(world.config()).unwrap(), bytes);
+
+    world.write("notifications = \"off\"\n");
+    let accounts = world.dir.join("state/imkr/accounts/accounts.toml");
+    std::fs::create_dir_all(accounts.parent().unwrap()).unwrap();
+    let list = "[[accounts]]\nname = \"work\"\ntool = \"claude\"\ntoken = \"sk-secret\nbroken\n";
+    std::fs::write(&accounts, list).unwrap();
+    for args in [
+        &["account", "default", "work"][..],
+        &["account", "rename", "work", "other"],
+        &["account", "rm", "work"],
+        &[
+            "account",
+            "add",
+            "claude",
+            "new",
+            "--url",
+            "https://x",
+            "--token",
+            "k",
+        ],
+        &["settings", "check"],
+    ] {
+        let output = world.imkr(args);
+        let said = stderr(&output);
+        assert!(!output.status.success(), "{args:?}");
+        assert!(said.contains("accounts.toml"), "{args:?}: {said}");
+        assert!(!said.contains("sk-secret"), "{args:?}: {said}");
+    }
+    let listed = world.imkr(&["account", "ls"]);
+    assert!(listed.status.success());
+    assert!(stderr(&listed).contains("accounts.toml"), "{listed:?}");
+    assert_eq!(std::fs::read_to_string(&accounts).unwrap(), list);
+}

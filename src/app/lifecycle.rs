@@ -1431,6 +1431,17 @@ impl App {
     /// that went.
     pub(super) fn reload_config(&mut self) {
         let (config, error) = Config::load();
+        self.take_config(config, error);
+    }
+
+    /// Goes on with `config`, unless nothing in the file could be used: then
+    /// the settings that apply stay.
+    fn take_config(&mut self, config: Config, error: Option<String>) {
+        if let (Some(why), None) = (&config.unread, &self.config.unread) {
+            self.load_plugins();
+            self.flash = Some(format!("config not reloaded, the settings stay: {why}"));
+            return;
+        }
         self.config = config;
         self.apply_theme();
         self.sync_boot();
@@ -1446,6 +1457,23 @@ impl App {
 #[cfg(test)]
 mod tests {
     use crate::protocol;
+
+    /// #2077: reloading a file that cannot be read put every setting back
+    /// to its default.
+    #[test]
+    fn a_config_that_cannot_be_used_does_not_replace_the_settings() {
+        use crate::config::Config;
+        let (mut app, _rx) = super::App::for_test();
+        let before = app.config.clone();
+        let unread = Config {
+            unread: Some("could not read c.toml".into()),
+            ..Config::default()
+        };
+        app.take_config(unread, Some("could not read c.toml".into()));
+        assert_eq!(app.config, before);
+        let flash = app.flash.clone().unwrap();
+        assert!(flash.contains("could not read c.toml"), "{flash}");
+    }
 
     /// An update, or the end, waits a moment for what the clients were
     /// sent. One that takes nothing is let go, the others stay.

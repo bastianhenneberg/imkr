@@ -184,7 +184,10 @@ fn pick(store: &Store, given: &str) -> Result<Account> {
         [one] => Ok(one.clone()),
         // By name only: the login in it is no name of it (`info` used to
         // find the account `acme`, and changed with every login).
-        [] => match TOOLS
+        // Not "no account" if it only cannot be told.
+        [] => match store
+            .check()
+            .map(|()| TOOLS)?
             .iter()
             .filter(|t| tool.is_none_or(|tool| tool == **t))
             .find_map(|t| store.logged_in_as(t, name))
@@ -198,6 +201,14 @@ fn pick(store: &Store, given: &str) -> Result<Account> {
             None => bail!("no account {given}, see `imkr account`"),
         },
         _ => bail!("both agents have an account {name}: say claude:{name} or codex:{name}"),
+    }
+}
+
+/// Says that the list of accounts cannot be read, where it is shown: it
+/// looks as if there were none.
+fn say_unread(store: &Store) {
+    if let Err(e) = store.check() {
+        eprintln!("imkr: {e:#}; only the agents' own accounts are known until it is repaired");
     }
 }
 
@@ -244,6 +255,7 @@ impl SwitchOptions {
 
 /// `imkr account ls --json`.
 fn list_json(store: &Store) -> Result<()> {
+    say_unread(store);
     let mut out = Vec::new();
     for tool in TOOLS {
         let default = store.default_of(tool);
@@ -276,6 +288,7 @@ fn list_json(store: &Store) -> Result<()> {
 
 /// `imkr account` and `imkr account ls`: every account, one line each.
 fn list(store: &Store) {
+    say_unread(store);
     // What was last measured, if recently; nothing is shown
     // without numbers, and nothing is asked of Anthropic here —
     // `imkr account usage` is what measures.
@@ -421,6 +434,7 @@ fn add_with_key(store: &Store, new: Account) -> Result<()> {
 
 /// `imkr account default`: the standard account of each agent.
 fn show_defaults(store: &Store) {
+    say_unread(store);
     for tool in TOOLS {
         let now = store.default_of(tool);
         let label = |name: &str| {

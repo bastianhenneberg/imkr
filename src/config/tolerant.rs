@@ -50,6 +50,9 @@ impl Problem {
     }
 }
 
+/// What a file counts as that nothing can be taken from.
+pub const ALL_DEFAULTS: &str = "the whole file is ignored, every setting has its default";
+
 /// More bad settings than this and the file is taken for something else.
 const MAX_DROPS: usize = 64;
 
@@ -127,13 +130,17 @@ fn whole_file_ignored(
     line: usize,
     reason: String,
 ) -> (Config, Vec<Problem>) {
+    let config = Config {
+        unread: Some(reason.clone()),
+        ..Config::default()
+    };
     problems.push(Problem {
         line,
         key: String::new(),
         reason,
-        instead: "the whole file is ignored, every setting has its default".to_owned(),
+        instead: ALL_DEFAULTS.to_owned(),
     });
-    (Config::default(), problems)
+    (config, problems)
 }
 
 /// `text` with each line that keeps it from being TOML emptied, the line
@@ -431,9 +438,11 @@ fn report(lines: &[String]) -> String {
         out.push_str(line);
         out.push('\n');
     }
-    out.push_str(
-        "imkr: config: every other setting applies; said once for this state of the file, `imkr settings check` shows it again\n",
-    );
+    out.push_str("imkr: config: ");
+    if !lines.iter().any(|line| line.ends_with(ALL_DEFAULTS)) {
+        out.push_str("every other setting applies; ");
+    }
+    out.push_str("said once for this state of the file, `imkr settings check` shows it again\n");
     out
 }
 

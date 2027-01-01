@@ -267,14 +267,20 @@ fn known_hosts() -> Result<Vec<String>> {
 /// as written, each time, with its line and what applies instead.
 fn settings_check() -> Result<()> {
     let path = crate::config::path()?;
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    // The list of accounts is a settings file too, and travels with them.
+    crate::account::Store::here()?.check()?;
+    let Some(text) = crate::config::read(&path).context(crate::config::tolerant::ALL_DEFAULTS)?
+    else {
         print_row!("{}: no file, every setting has its default", path.display());
         return Ok(());
     };
-    let (_, problems) = crate::config::tolerant::parse(&text);
+    let (config, problems) = crate::config::tolerant::parse(&text);
     let file = path.display().to_string();
     for problem in &problems {
         print_row!("{}", problem.describe(&file));
+    }
+    if config.unread.is_some() {
+        bail!("{}", crate::config::tolerant::ALL_DEFAULTS);
     }
     match problems.len() {
         0 => {
