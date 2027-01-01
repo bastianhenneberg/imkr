@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.21.229 — 2027-01-01
 
+- **Before you update:** imkr on your machines first, the phone app after it (#12302). The update **to**
+  this version still runs the old code (#2089): on a machine with several accounts use the installer or
+  `TMPDIR=~ imkr upgrade` once. More on both below.
 - The phone apps could answer a permission dialog they did not show (#2099): while one of Claude Code's
   helper agents asked, a hook of another made the conversation say that nothing waits, and Enter there
   said yes. A dialog on the agent's screen now outweighs its hooks in `imkr conversation` and
