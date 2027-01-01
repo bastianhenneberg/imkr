@@ -4,6 +4,9 @@
 
 - imkr is now a library with a thin program, and its client can show a session on something other than a
   terminal: the base for the desktop app (#12303). Nothing changes in use.
+- A server on another machine could send the terminal to a session whose name led out of imkr's folder:
+  a file ending in `.sock` there was deleted and one ending in `.log` created (#2078). Session and host
+  a server names are checked now, and `imkr --host` and `imkr hosts add` refuse what can be no host.
 
 ## 0.21.228 — 2026-12-31
 

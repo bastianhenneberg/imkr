@@ -18,6 +18,9 @@ pub fn hosts(args: &[String]) -> Result<()> {
             Ok(())
         }
         [cmd, name, rest @ ..] if cmd == "add" => {
+            if !crate::protocol::valid_host_name(name) {
+                bail!("{name:?} is no host name");
+            }
             if *name == crate::protocol::machine_name() {
                 return Ok(());
             }

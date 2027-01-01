@@ -1166,16 +1166,12 @@ pub fn attach(surface: Arc<dyn Surface>, wanted: Wanted) -> Result<Ended> {
             Ok(Outcome::Switch(target)) => {
                 reveal = crate::protocol::target_pane(&target);
                 window = crate::protocol::target_wants_window(&target);
-                let (to_host, to_name) = crate::protocol::split_target(&target);
-                let to_host = match to_host {
-                    Some(h) if h == crate::protocol::machine_name() => None,
-                    Some(h) => Some(h.to_owned()),
-                    None => host.clone(),
-                };
-                let to_name = to_name.to_owned();
-                to_host.clone_into(&mut *client.host.lock_ok());
-                conn = match connect(to_host.as_deref(), &to_name) {
-                    Ok(next) => {
+                let next = switch_place(&target, host.as_deref()).and_then(|(host, name)| {
+                    host.clone_into(&mut *client.host.lock_ok());
+                    Ok((connect(host.as_deref(), &name)?, host, name))
+                });
+                conn = match next {
+                    Ok((next, to_host, to_name)) => {
                         (host, name) = (to_host, to_name);
                         remember_place(host.as_deref(), &name);
                         name.clone_into(&mut *client.session.lock_ok());
@@ -1476,6 +1472,23 @@ pub fn cut_off(e: &anyhow::Error) -> bool {
         )
     };
     hung_up(e) || e.chain().filter_map(|e| e.downcast_ref()).any(ended)
+}
+
+/// The host (`None`: this machine) and session a server sends the client to,
+/// from `host`. The server may be another machine's, so nothing is taken that
+/// could not be typed here as well (#2078).
+fn switch_place(target: &str, host: Option<&str>) -> Result<(Option<String>, String)> {
+    let (to_host, name) = crate::protocol::split_target(target);
+    if !crate::protocol::valid_session_name(name) {
+        bail!("{name:?} is no session name");
+    }
+    let to_host = match to_host {
+        Some(h) if h == crate::protocol::machine_name() => None,
+        Some(h) if !crate::protocol::valid_host_name(h) => bail!("{h:?} is no host name"),
+        Some(h) => Some(h),
+        None => host,
+    };
+    Ok((to_host.map(str::to_owned), name.to_owned()))
 }
 
 /// The session `name` on `host` (`None`: this machine), started if needed.
@@ -2739,6 +2752,33 @@ mod tests {
         );
         // They left without an answer.
         assert!(ask_session_name(&surface, Some("box")).is_err());
+    }
+
+    #[test]
+    fn a_server_sends_the_client_only_where_the_user_could_go() {
+        let here = crate::protocol::machine_name();
+        let place = |target: &str| switch_place(target, Some("box")).ok();
+        let at = |host: Option<&str>| Some((host.map(str::to_owned), "work".to_owned()));
+        assert_eq!(place("work"), at(Some("box")));
+        assert_eq!(place("work#3"), at(Some("box")));
+        assert_eq!(place(&format!("{here}:work#new")), at(None));
+        assert_eq!(place("me@other.example:work"), at(Some("me@other.example")));
+        // A machine in the register goes by any name its user gave it.
+        assert_eq!(place("Anna's Mac:work"), at(Some("Anna's Mac")));
+        for bad in [
+            "../../x",
+            &format!("{here}:../../x"),
+            "other:/tmp/x",
+            "other:",
+            "",
+            ":work",
+            "-oProxyCommand=x:work",
+            "other\nevil:work",
+            "other\x1b[2J:work",
+            &format!("{}:work", "a".repeat(256)),
+        ] {
+            assert_eq!(place(bad), None, "{bad:?}");
+        }
     }
 
     /// Cut off, an event counts as typed for `reconnect`; else it reaches

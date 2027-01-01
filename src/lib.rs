@@ -570,6 +570,9 @@ pub(crate) fn take_placed(args: &mut Vec<String>) -> Result<Placed> {
             let Some(host) = args.get(i + 1).cloned() else {
                 bail!("{} needs a host", args[i]);
             };
+            if !protocol::valid_host_name(&host) {
+                bail!("{host:?} is no host name");
+            }
             args.drain(i..=i + 1);
             Some(host)
         }

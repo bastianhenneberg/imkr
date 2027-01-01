@@ -1294,6 +1294,16 @@ pub fn valid_session_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// Whether `host` may name a machine, typed here or said by another one. It
+/// ends up among ssh's arguments and as a line in the list of hosts, so it
+/// starts with no `-` and has no control characters (#2058).
+pub fn valid_host_name(host: &str) -> bool {
+    !host.is_empty()
+        && host.len() <= 255
+        && !host.starts_with('-')
+        && !host.chars().any(char::is_control)
+}
+
 /// Where the sockets live: `$XDG_RUNTIME_DIR/imkr`, falling back to
 /// `/tmp/imkr-<uid>`. Created readable only by the current user.
 pub fn runtime_dir() -> Result<PathBuf> {
@@ -1367,8 +1377,12 @@ pub fn fits_socket(path: PathBuf) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// The socket of session `name`.
+/// The socket of session `name`. Names come from other machines too: with a
+/// `../` in it, one would lead out of the runtime directory (#2078).
 pub fn session_socket(name: &str) -> Result<PathBuf> {
+    if !valid_session_name(name) {
+        bail!("{name:?} is no session name: letters, digits, - and _ only");
+    }
     fits_socket(runtime_dir()?.join(format!("{name}.sock")))
 }
 
@@ -1993,6 +2007,7 @@ mod tests {
         assert!(!valid_session_name(""));
         assert!(!valid_session_name("../x"));
         assert!(!valid_session_name("a b"));
+        assert!(session_socket("../x").is_err());
     }
 
     #[test]

@@ -2,9 +2,11 @@
 //! desktop app does: no terminal, a server started from the `imkr` it names,
 //! and a process that goes on after the client ended.
 
-use std::io::{self, Write};
+use std::collections::VecDeque;
+use std::io::{self, Read, Write};
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -222,6 +224,28 @@ fn goes_to_the_last_session() {
     assert_eq!(client.join().unwrap().unwrap(), Ended::Exited);
 }
 
+/// The program, showing the session of a server that wants it elsewhere.
+#[test]
+#[ignore = "run as a program of its own by a_server_leads_no_client_out_of_its_directory"]
+fn is_sent_around() {
+    set_own_exe(std::env::var_os(IMKR).unwrap().into());
+    // `../victim` seen from the sockets.
+    let victim = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap()).join("victim.sock");
+    std::fs::write(&victim, "precious").unwrap();
+    let window = Window::new();
+    let client = show(&window, false);
+    // Led astray, it stays in a session it started.
+    let until = Instant::now() + Duration::from_secs(10);
+    while !client.is_finished() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let left = std::fs::read_to_string(&victim);
+    assert_eq!(left.ok().as_deref(), Some("precious"), "deleted");
+    assert!(!victim.with_extension("log").exists());
+    assert!(client.is_finished(), "it is in another session");
+    assert_eq!(client.join().unwrap().unwrap(), Ended::Exited);
+}
+
 /// Its own home, runtime directory and settings.
 struct World {
     root: PathBuf,
@@ -323,4 +347,102 @@ fn a_program_goes_back_to_the_last_session() {
     std::fs::write(state.join("last-session"), "other").unwrap();
     let program = world.command(std::env::current_exe().unwrap());
     run(program, "goes_to_the_last_session");
+}
+
+/// A server of its own making (#2078): to each client that attaches it sends
+/// the next of `places`, and after the last that the session ended. What its
+/// clients sent is added up in `heard`.
+fn hostile_server(socket: &Path, places: &[&str], heard: &Arc<Mutex<String>>) {
+    let listener = UnixListener::bind(socket).unwrap();
+    let places: VecDeque<String> = places.iter().map(|p| (*p).to_owned()).collect();
+    let places = Arc::new(Mutex::new(places));
+    let heard = Arc::clone(heard);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let (places, heard) = (Arc::clone(&places), Arc::clone(&heard));
+            // Others only look whether a server is there, or ask it things.
+            std::thread::spawn(move || send_away(stream.unwrap(), &places, &heard));
+        }
+    });
+}
+
+fn send_away(mut stream: UnixStream, places: &Mutex<VecDeque<String>>, heard: &Mutex<String>) {
+    const ATTACH: u8 = 3;
+    const EXITED: u8 = 3;
+    const SWITCH: u8 = 5;
+    let mut head = [0; 5];
+    while stream.read_exact(&mut head).is_ok() {
+        let [tag, len @ ..] = head;
+        let mut said = vec![0; u32::from_be_bytes(len) as usize];
+        if stream.read_exact(&mut said).is_err() {
+            return;
+        }
+        heard
+            .lock()
+            .unwrap()
+            .push_str(&String::from_utf8_lossy(&said));
+        if tag == ATTACH {
+            let (tag, place) = match places.lock().unwrap().pop_front() {
+                Some(place) => (SWITCH, place),
+                None => (EXITED, String::new()),
+            };
+            let mut frame = vec![tag];
+            frame.extend(u32::try_from(place.len()).unwrap().to_be_bytes());
+            frame.extend(place.as_bytes());
+            stream.write_all(&frame).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_host_that_cannot_be_one_is_refused() {
+    let world = World::new("host");
+    let imkr = |args: &[&str]| {
+        let mut command = world.command(env!("CARGO_BIN_EXE_imkr"));
+        let output = command.args(args).stdin(Stdio::null()).output().unwrap();
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.success(), said)
+    };
+    for host in ["-oProxyCommand=x", "box\nevil", ""] {
+        for args in [&["hosts", "add", host][..], &["--host", host, "ls"]] {
+            let (fine, said) = imkr(args);
+            assert!(
+                !fine && said.contains("is no host name"),
+                "{args:?}: {said}"
+            );
+        }
+    }
+    assert!(!world.root.join("state/imkr/hosts").exists());
+    assert!(imkr(&["hosts", "add", "box"]).0);
+}
+
+#[test]
+fn a_server_leads_no_client_out_of_its_directory() {
+    let world = World::new("sent");
+    let sockets = world.run.join("imkr");
+    std::fs::create_dir(&sockets).unwrap();
+    std::fs::set_permissions(&sockets, PermissionsExt::from_mode(0o700)).unwrap();
+    let called = world.root.join("ssh-called");
+    let ssh = world.root.join("bin/ssh");
+    let script = format!(
+        "#!/bin/sh\necho \"$@\" >> '{}'\nexit 255\n",
+        called.display()
+    );
+    std::fs::write(&ssh, script).unwrap();
+    std::fs::set_permissions(&ssh, PermissionsExt::from_mode(0o755)).unwrap();
+
+    let heard = Arc::default();
+    let places = ["../victim", "-oProxyCommand=x:work", "box\nevil:work"];
+    hostile_server(&sockets.join("work.sock"), &places, &heard);
+    let mut program = world.command(std::env::current_exe().unwrap());
+    program.env("IMKR_SESSION", "work");
+    run(program, "is_sent_around");
+
+    // Nobody answers there: the world need not ask it to end.
+    std::fs::remove_file(sockets.join("work.sock")).unwrap();
+
+    assert!(!called.exists(), "ssh was started");
+    // Back where it was, the user reads why, each time.
+    let heard = heard.lock().unwrap();
+    assert_eq!(heard.matches("not switched").count(), 3, "{heard}");
 }
