@@ -205,7 +205,13 @@ pub fn main(args: &[String]) -> Result<()> {
         [] => serve(None, false),
         ["--listen", addr] => serve(Some(addr), false),
         ["--background"] => background(),
-        ["--background", DETACHED] => serve(None, true),
+        ["--background", DETACHED] => {
+            // Nobody gets this far through the gate. One that imkr up to
+            // 0.21.228 started for a paired machine has its mark still,
+            // also after it replaced itself (#2105).
+            crate::pairing::leave_gate();
+            serve(None, true)
+        }
         ["pair"] => {
             let Addresses { wanted, page, .. } = addresses(&Config::load().0, None)?;
             let tls = tls_listen_addr(wanted)?;

@@ -2,7 +2,7 @@
 //! real binary in a world of its own, with a stand-in `ssh` for the other
 //! machine: nothing here starts a server or reaches the desktop.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
@@ -513,6 +513,51 @@ fn a_paired_machine_goes_on_to_no_third_one() {
             });
         }
     });
+}
+
+/// An `imkr remote` that an older imkr started for a paired machine keeps
+/// the gate's mark when it replaces itself: the phones here reached no other
+/// machine through it any more.
+#[test]
+fn the_remote_service_reaches_other_machines_whoever_started_it() {
+    let world = World::new("served", "exit 255");
+    let free = || std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let [page, tls] = [free(), free()].map(|l| l.local_addr().unwrap());
+    world.write_config(&format!(
+        "hosts = [\"far\"]\nremote_listen = \"{page}\"\nremote_tls_listen = \"{tls}\"\n"
+    ));
+    std::fs::create_dir_all(world.dir.join("state/imkr")).unwrap();
+    let phone = r#"[{"name":"phone","token":"a-token","paired":1}]"#;
+    std::fs::write(world.dir.join("state/imkr/remote-devices.json"), phone).unwrap();
+    let mut remote = world
+        .command(env!("CARGO_BIN_EXE_imkr"))
+        .args(["remote", "--background", "--detached"])
+        .envs([
+            ("IMKR_GATED", "b".repeat(32)),
+            ("IMKR_GATED_HERE", "1".into()),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut shown = String::new();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while world.asked().is_empty() && std::time::Instant::now() < end {
+        if let Ok(mut line) = std::net::TcpStream::connect(page) {
+            shown.clear();
+            let _ = write!(
+                line,
+                "GET /api/state HTTP/1.1\r\nHost: {page}\r\nAuthorization: Bearer a-token\r\n\r\n"
+            );
+            let _ = line.read_to_string(&mut shown);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let _ = remote.kill();
+    let _ = remote.wait();
+    assert!(shown.starts_with("HTTP/1.1 200"), "{shown}");
+    assert!(world.asked().contains("ls --json"), "{shown}");
 }
 
 /// #2082: a host in another spelling was not seen until a session had noted

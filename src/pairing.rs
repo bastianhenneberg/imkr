@@ -104,7 +104,8 @@ fn starts_session(mut args: Vec<String>) -> bool {
 
 /// Takes `GATED_ENV` out of the environment of a server and of what runs in
 /// its panes: a session that a machine started through the gate is one of
-/// this machine, and what is said there is not that machine's word.
+/// this machine, and what is said there is not that machine's word. So is
+/// the `imkr remote` that serves the phones here.
 pub fn leave_gate() {
     // SAFETY: called before this process starts any thread.
     unsafe {
