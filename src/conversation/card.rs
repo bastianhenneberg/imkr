@@ -5,8 +5,9 @@ use crate::{plain, question};
 
 /// What `asks` wants to run, in rows of at most `width` columns: every
 /// character of it, as a yes is for what stands here. What a terminal would
-/// act on or hide is written out, a row of the command begins with a bar so
-/// that none of it can pass for a word of imkr's, and what the agent says it
+/// act on or hide is written out, a line of the command begins with a bar and
+/// each further row of it with an arrow, so that none of it can pass for a
+/// word of imkr's nor two commands for one, and what the agent says it
 /// is for is marked as its own words. `timeout` is when the command would be
 /// ended, in milliseconds.
 pub fn card(asks: &Asks, timeout: Option<u64>, width: usize) -> Vec<String> {
@@ -16,27 +17,30 @@ pub fn card(asks: &Asks, timeout: Option<u64>, width: usize) -> Vec<String> {
         plain::visible(&asks.tool)
     )];
     for line in command.split('\n') {
-        rows.extend(barred("│ ", line, width));
+        rows.extend(barred("│ ", "↪ ", line, width));
     }
     if !asks.settings.is_empty() {
-        rows.extend(barred("with ", &asks.settings, width));
+        rows.extend(barred("with ", "with ", &asks.settings, width));
     }
     if let Some(ms) = timeout {
         rows.push(format!("ended after {} s", ms.div_ceil(1000)));
     }
     // Without a description the title is the beginning of the command.
     if !command.starts_with(asks.title.trim_end_matches('…')) {
-        rows.extend(barred("the agent says: ", &asks.title, width));
+        let says = "the agent says: ";
+        rows.extend(barred(says, says, &asks.title, width));
     }
     rows
 }
 
-/// `text` in rows of at most `width` columns, each beginning with `mark`.
-fn barred(mark: &str, text: &str, width: usize) -> Vec<String> {
+/// `text` in rows of at most `width` columns, the first beginning with
+/// `mark`, the others with `on`, which is as wide.
+fn barred(mark: &str, on: &str, text: &str, width: usize) -> Vec<String> {
     let room = width.saturating_sub(question::columns(mark)).max(1);
     let text = plain::visible(text);
     question::chunks(&text, room)
-        .map(|part| format!("{mark}{part}"))
+        .enumerate()
+        .map(|(n, part)| format!("{}{part}", if n == 0 { mark } else { on }))
         .collect()
 }
 
@@ -55,7 +59,7 @@ mod tests {
     /// What the command is, put together again from its rows.
     fn command(rows: &[String]) -> String {
         rows.iter()
-            .filter_map(|row| row.strip_prefix("│ "))
+            .filter_map(|row| row.strip_prefix("│ ").or(row.strip_prefix("↪ ")))
             .collect()
     }
 
@@ -69,7 +73,7 @@ mod tests {
         for width in [10, 37, 110] {
             let rows = card(&asks, None, width);
             assert_eq!(command(&rows), long, "{width}");
-            let bar = rows.iter().filter(|row| row.starts_with('│'));
+            let bar = rows.iter().filter(|row| row.starts_with(['│', '↪']));
             assert!(bar.into_iter().all(|row| question::columns(row) <= width));
         }
         assert!(card(&asks, None, 60).contains(&"the agent says: Says hello".to_owned()));
@@ -121,5 +125,14 @@ mod tests {
             let asks = bash(&json!({ "command": format!("echo ok{c}# no; touch x") }));
             assert!(!card(&asks, None, 80)[1].contains(c), "{c:?}");
         }
+    }
+
+    /// Two commands must not look like a long one.
+    #[test]
+    fn a_line_break_does_not_look_like_a_long_line() {
+        let first = format!("echo {}", "a".repeat(73));
+        let rows = |command: String| card(&bash(&json!({ "command": command })), None, 80);
+        assert_eq!(rows(format!("{first}\ntouch x"))[2], "│ touch x");
+        assert_eq!(rows(format!("{first}touch x"))[2], "↪ touch x");
     }
 }
