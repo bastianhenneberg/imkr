@@ -58,3 +58,49 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: tests
         run: cargo test --workspace --locked --no-fail-fast
+
+  # The desktop app is a workspace of its own, so nothing above looks at it.
+  # Its tests open the window without a screen, on the imkr built here.
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy --no-self-update
+          rustup default "$RUST_VERSION"
+      - name: what a window needs
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev libfreetype-dev libxcb1-dev \
+            pkg-config fontconfig fonts-dejavu-core
+      - name: format
+        working-directory: desktop
+        run: cargo fmt --check
+      - name: clippy
+        working-directory: desktop
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: imkr for the tests
+        run: cargo build --locked --bin imkr
+      - name: tests
+        working-directory: desktop
+        run: cargo test --locked --no-fail-fast
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2
+        if: runner.os == 'Linux'
+        with:
+          tool: cargo-deny,cargo-shear
+      - name: cargo deny
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: cargo deny check
+      - name: unused dependencies
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: cargo shear
