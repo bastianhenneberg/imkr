@@ -293,6 +293,8 @@ class Client:
         before = said()
         self.press(key)
         until(lambda: 'sent' in said() and said() != before, 3)
+        # A command that was allowed runs a moment after that is said.
+        time.sleep(.3)
         return self.screen()
 
 
@@ -320,6 +322,7 @@ def yes():
     check(client.inbox('│ touch made-yes'), 'yes: the command stands in the inbox', client.screen())
     client.press('C-y')
     until(lambda: 'only just now' in client.screen(), 3)
+    time.sleep(.3)
     shown = client.screen()
     check('only just now' in shown and not agent.made(), 'yes: a key pressed too early does nothing', shown)
     check(KEYS in shown and 'the agent says: Runs the probe' in shown, 'yes: its keys and the agent\'s words', shown)
