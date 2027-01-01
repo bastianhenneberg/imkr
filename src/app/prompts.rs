@@ -161,7 +161,9 @@ impl App {
                     }
                     PromptFor::NewSession(host) => {
                         let name = text.trim().to_owned();
-                        if protocol::valid_session_name(&name) {
+                        if let Err(why) = persist::check_name(&name) {
+                            self.flash = Some(why.to_string());
+                        } else if protocol::valid_session_name(&name) {
                             self.choose_template(Place {
                                 host,
                                 name,

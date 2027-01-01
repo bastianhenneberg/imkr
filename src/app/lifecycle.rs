@@ -445,6 +445,12 @@ impl App {
         }
         let mut app = App::new(events, socket, listener, config, None);
         app.show_config_problems(config_error.as_deref());
+        // One that ran before its name was refused goes on, without a file
+        // of its own to come back from.
+        if let Some(why) = persist::unsaved() {
+            eprintln!("{why}");
+            app.flash = Some(why);
+        }
         app.apply_theme();
         app.sync_boot();
         app.load_plugins();

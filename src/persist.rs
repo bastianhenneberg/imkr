@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::layout::PaneId;
@@ -307,14 +307,143 @@ pub fn sidebar_width_path() -> Result<PathBuf> {
     Ok(state_dir()?.join("sidebar.toml"))
 }
 
-/// Where session `name` is saved, without the overrides of `path`.
+/// The files imkr keeps in the state folder besides the sessions' layouts,
+/// without their `.json`, and the default session's. A session of such a name
+/// would be saved over that file, and the file would be deleted with the
+/// session (#2110). A new file there goes in here too, a test looks.
+const KEPT_FILES: &[&str] = &[
+    "session",
+    "computer-use",
+    "contact-brain-seen",
+    "contact-inbox",
+    "contact-invite",
+    "contacts",
+    "host-routes",
+    "imkr-brain-seen",
+    "live-taken",
+    "marks",
+    "remote-devices",
+    "remote-pairing",
+    "remote-seen",
+    "remote-serving",
+    "web-devices",
+    "web-pairing",
+    "web-seen",
+];
+
+/// Whether imkr has a file of its own where a session `name` would be saved.
+pub fn kept_name(name: &str) -> bool {
+    KEPT_FILES
+        .iter()
+        .any(|kept| crate::platform::same_file_name(kept, name))
+}
+
+/// Refuses `name` for a session if imkr keeps a file of its own by it.
+pub fn check_name(name: &str) -> Result<()> {
+    if !kept_name(name) {
+        return Ok(());
+    }
+    let back = match layout_over_kept(name) {
+        Some(_) => format!("; `imkr revive {name}` brings the old one back under another name"),
+        None => String::new(),
+    };
+    bail!("no session can be called {name}: imkr keeps a file of its own by that name{back}");
+}
+
+/// The file of imkr's that session `name` was saved over, as an imkr up to
+/// 0.21.229 did (#2110). What was in it is gone. Not for `session`: that file
+/// is the default session's.
+fn layout_over_kept(name: &str) -> Option<PathBuf> {
+    let path = file_of(name).ok()?;
+    let over = kept_name(name) && !crate::platform::same_file_name(name, "session");
+    (over && matches!(load(&path), Ok(Some(_)))).then_some(path)
+}
+
+/// `layout_over_kept`, if it is that of the session `id`: what a session that
+/// is renamed takes along, or a second one of its id would stay.
+pub fn own_over_kept(name: &str, id: &str) -> Option<PathBuf> {
+    let path = layout_over_kept(name)?;
+    let its = load(&path).ok().flatten()?.id;
+    (its.as_deref() == Some(id)).then_some(path)
+}
+
+/// Why this session is not saved, if it is not: it ran before its name was
+/// refused. Names the file it was saved over, which stays as it is.
+pub fn unsaved() -> Option<String> {
+    let name = crate::protocol::session_name();
+    let mut why = format!("{:#}", path().err()?);
+    if kept_name(&name) {
+        why = format!("imkr keeps a file of its own by the name {name}");
+    }
+    let lost = layout_over_kept(&name).map_or_default(|path| {
+        format!(
+            " {} holds this session's layout since then, and what imkr kept in it is lost.",
+            path.display()
+        )
+    });
+    Some(format!(
+        "this session is not saved: {why}.{lost} Rename it: imkr rename-session NAME"
+    ))
+}
+
+/// Gives a session that stopped or was closed under a name that is refused
+/// now one that is free, and says which. Its layout leaves imkr's file.
+pub fn rename_refused(name: &str) -> Result<String> {
+    let id = set_aside(name)?
+        .pop()
+        .with_context(|| format!("no stopped or closed session {name}, see `imkr ls`"))?;
+    let taken = |n: &str| {
+        crate::protocol::sessions().iter().any(|s| s == n)
+            || dormant_sessions(&[]).iter().any(|d| d.name == n)
+            // Also a layout that cannot be read.
+            || file_of(n).is_ok_and(|path| path.exists())
+    };
+    let free = crate::keeper::free_name(name, taken);
+    revive_archived(&id, &free)?;
+    Ok(free)
+}
+
+/// Where session `name` is saved, without the overrides of `path`. An error
+/// if what is there is no session's layout: whoever gets the path may write
+/// over the file or delete it.
 pub fn path_for(name: &str) -> Result<PathBuf> {
+    check_name(name)?;
+    let path = file_of(name)?;
+    if is_something_else(&path) {
+        bail!(
+            "{} is no session's layout: give the session another name, or move that file away",
+            path.display()
+        );
+    }
+    Ok(path)
+}
+
+/// `path_for`, whatever is there.
+fn file_of(name: &str) -> Result<PathBuf> {
     let file = if name == crate::protocol::DEFAULT_SESSION {
         "session.json".to_owned()
     } else {
         format!("{name}.json")
     };
     Ok(state_dir()?.join(file))
+}
+
+/// The layout of session `name` that may be taken away, if there is one: at
+/// `path_for`, or over a file of imkr's.
+fn stopped_layout(name: &str) -> Result<Option<PathBuf>> {
+    if kept_name(name) {
+        return Ok(layout_over_kept(name));
+    }
+    Ok(Some(path_for(name)?).filter(|path| path.exists()))
+}
+
+/// Whether the file at `path` holds something, and no session's layout. One
+/// that is no JSON may be a layout that broke: that is for `load` to say.
+fn is_something_else(path: &Path) -> bool {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .is_some_and(|held| held.get("workspaces").is_none() || held.get("panes").is_none())
 }
 
 /// The sessions of this machine that ran when it was last looked, see
@@ -596,15 +725,18 @@ pub fn revive_closed(name: &str, path: &Path) -> Result<bool> {
 /// Forgets session `name` that does not run: its state file and its place
 /// in the hive `last` go. False when there was nothing to forget.
 pub fn forget(name: &str) -> Result<bool> {
-    let path = path_for(name)?;
+    let stopped = stopped_layout(name)?;
+    let path = file_of(name)?;
     let mut found = false;
     // The history of exactly the sessions forgotten, by their ids; and what
     // an older imkr kept under the name.
     let mut ids: Vec<String> = Vec::new();
-    prune_dir(&legacy_scrollback_dir(&path), &[]);
-    if path.exists() {
+    if !kept_name(name) {
+        prune_dir(&legacy_scrollback_dir(&path), &[]);
+    }
+    if let Some(path) = stopped {
         ids.extend(load(&path).ok().flatten().and_then(|saved| saved.id));
-        fs::remove_file(&path)?;
+        fs::remove_file(path)?;
         found = true;
     }
     if let Some(mut hive) = load_hive(LAST)?
@@ -710,7 +842,7 @@ pub fn saves_dir() -> Result<PathBuf> {
 /// The save file called `name`.
 pub fn save_path(name: &str) -> Result<PathBuf> {
     if !crate::protocol::valid_session_name(name) {
-        anyhow::bail!("{name:?} is no save name: letters, digits, - and _ only");
+        bail!("{name:?} is no save name: letters, digits, - and _ only");
     }
     Ok(saves_dir()?.join(format!("{name}.json")))
 }
@@ -1072,12 +1204,15 @@ pub fn forget_archived(id: &str) -> Result<bool> {
 /// Frees the name `name` for a new session: the session that
 /// stopped under it (state file) and the one closed under it (hive `last`)
 /// go into the archive, from where they can be brought back by their id.
-/// Returns the ids of those moved, empty when nothing had the name.
+/// Returns the ids of those moved, the last one saved at the end, empty when
+/// nothing had the name.
 pub fn set_aside(name: &str) -> Result<Vec<String>> {
     let mut moved = Vec::new();
-    let path = path_for(name)?;
-    if let Some(mut layout) = load(&path)? {
-        let since = fs::metadata(&path)
+    let stopped = stopped_layout(name)?;
+    if let Some(path) = &stopped
+        && let Some(mut layout) = load(path)?
+    {
+        let since = fs::metadata(path)
             .and_then(|m| m.modified())
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
@@ -1102,13 +1237,15 @@ pub fn set_aside(name: &str) -> Result<Vec<String>> {
         });
         write_hive(LAST, &hive)?;
     }
+    // Both may be the same session: then the newer one counts, filed last.
+    moved.sort_by_key(|entry| entry.saved_at);
     let ids = moved.iter().map(Archived::id).collect();
     if !moved.is_empty() {
         archive(moved)?;
     }
     // Only once it is safe in the archive. Its history stays, by its id.
-    if path.exists() {
-        fs::remove_file(&path)?;
+    if let Some(path) = stopped {
+        fs::remove_file(path)?;
     }
     Ok(ids)
 }
@@ -1289,7 +1426,7 @@ pub fn rename_hive(old: &str, name: &str) -> Result<()> {
     let from = save_path(old)?;
     let to = save_path(name)?;
     if to.exists() {
-        anyhow::bail!("there is a hive called {name} already");
+        bail!("there is a hive called {name} already");
     }
     fs::rename(&from, &to).with_context(|| format!("there is no hive called {old}"))?;
     if active_hive().as_deref() == Some(old) {
@@ -1361,7 +1498,7 @@ pub fn load(path: &Path) -> Result<Option<Saved>> {
     let saved: Saved =
         serde_json::from_str(&text).with_context(|| format!("cannot read {}", path.display()))?;
     if saved.version != VERSION {
-        anyhow::bail!("{} is from another imkr version", path.display());
+        bail!("{} is from another imkr version", path.display());
     }
     Ok(Some(saved))
 }
@@ -1541,6 +1678,54 @@ pub fn migrate_scrollback(state: &Path, name: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A new file of imkr's own beside the layouts has to be refused as a
+    /// session's name as well (#2110).
+    #[test]
+    fn every_json_file_named_in_the_source_is_known() {
+        // In folders of their own, or not in the state folder at all;
+        // `state` and `upgrade` follow the name of a socket.
+        let elsewhere = [
+            "auth",
+            "bees",
+            "composer",
+            "connection",
+            "hooks",
+            "ids",
+            "layouts",
+            "names",
+            "package",
+            "places",
+            "register",
+            "settings",
+            "sources",
+            "state",
+            "tried",
+            "upgrade",
+            "usage",
+            "used-up",
+        ];
+        let mut folders = vec![PathBuf::from("src")];
+        let mut found = Vec::new();
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = fs::read_to_string(&path).unwrap();
+                    let code = text.split("mod tests {").next().unwrap();
+                    found.extend(code.split('"').filter_map(|word| {
+                        let name = word.strip_suffix(".json")?;
+                        crate::protocol::valid_session_name(name).then(|| name.to_owned())
+                    }));
+                }
+            }
+        }
+        assert!(found.iter().any(|name| name == "contacts"), "{found:?}");
+        found.retain(|name| !kept_name(name) && !elsewhere.contains(&name.as_str()));
+        assert!(found.is_empty(), "{found:?}");
+    }
 
     /// Renamed rusty-claw → nanobee: kept layouts started for one of its
     /// panes follow, a stopped session's file keeps when it stopped, and a
@@ -1880,6 +2065,42 @@ mod tests {
             assert_eq!(entry.hive, hive, "{}", entry.name);
         }
         assert_eq!(saves(), ["kunde", "last"], "the archive is no hive");
+        // Saved over the contacts by an older imkr (#2110), and closed before
+        // that with an older layout: the newer one comes back, under a name
+        // whose file is not there, be it a broken one.
+        let put = |name: &str, text: &str| write(&file_of(name).unwrap(), text).unwrap();
+        let mut newer = sample();
+        newer.id = Some("one".into());
+        let mut older = newer.clone();
+        newer.by = Some("here:newer/0".into());
+        older.by = Some("here:older/0".into());
+        put("contacts", &to_json(&newer).unwrap());
+        put("contacts-2", "broken");
+        let mut hive = load_hive(LAST).unwrap().unwrap();
+        let closed = HiveSession {
+            saved_at: 7,
+            layout: older,
+        };
+        hive.sessions.insert("contacts".into(), closed);
+        write_hive(LAST, &hive).unwrap();
+        assert_eq!(
+            own_over_kept("contacts", "one"),
+            file_of("contacts").ok(),
+            "renamed, it takes its file along"
+        );
+        assert_eq!(own_over_kept("contacts", "another"), None);
+        assert_eq!(rename_refused("contacts").unwrap(), "contacts-3");
+        let back = file_of("contacts-3").unwrap();
+        assert_eq!(load(&back).unwrap().unwrap().by, newer.by);
+        assert!(!file_of("contacts").unwrap().exists());
+        assert!(load(&file_of("contacts-2").unwrap()).is_err());
+        // The default session's layout is none of a session `session`.
+        put("default", &to_json(&newer).unwrap());
+        assert!(layout_over_kept("session").is_none() && rename_refused("session").is_err());
+        for name in ["contacts-2", "contacts-3", "default"] {
+            fs::remove_file(file_of(name).unwrap()).unwrap();
+        }
+
         let back = archived[0].name.clone();
         let path = path_for(&back).unwrap();
         revive(&back).unwrap();

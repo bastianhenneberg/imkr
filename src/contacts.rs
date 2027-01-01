@@ -170,7 +170,7 @@ fn clean_name(name: &str) -> Option<String> {
 /// the user's: a message for that machine must not reach someone else who
 /// took its name.
 fn free_name(contacts: &[Contact], name: &str, is_machine: impl Fn(&str) -> bool) -> String {
-    crate::keeper::free_name(name, |name| {
+    crate::keeper::numbered(name, |name| {
         contacts.iter().any(|c| c.name.eq_ignore_ascii_case(name)) || is_machine(name)
     })
 }

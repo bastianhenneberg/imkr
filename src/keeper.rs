@@ -87,6 +87,11 @@ pub const BEFEHLE: &str = "befehle";
 
 /// `base`, or `base-2`, `base-3` … the first that is not `taken`.
 pub fn free_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
+    numbered(base, |name| taken(name) || crate::persist::kept_name(name))
+}
+
+/// `base`, or `base-2`, `base-3`, … while `taken`.
+pub fn numbered(base: &str, taken: impl Fn(&str) -> bool) -> String {
     if !taken(base) {
         return base.to_owned();
     }
@@ -2021,6 +2026,9 @@ mod tests {
         assert_eq!(free_name("keeper", |_| false), "keeper");
         let taken = ["keeper", "keeper-2"];
         assert_eq!(free_name("keeper", |n| taken.contains(&n)), "keeper-3");
+        // No session can have the name of a file of imkr's, a contact can.
+        assert_eq!(free_name("session", |_| false), "session-2");
+        assert_eq!(numbered("session", |_| false), "session");
         // A gap is used.
         let taken = ["keeper", "keeper-3"];
         assert_eq!(free_name("keeper", |n| taken.contains(&n)), "keeper-2");

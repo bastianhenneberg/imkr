@@ -335,6 +335,12 @@ pub fn revive(name: &str) -> Result<()> {
         print_row!("{name} runs already");
         return Ok(());
     }
+    if crate::persist::kept_name(name) {
+        let free = crate::persist::rename_refused(name)?;
+        client::start_server(&protocol::session_socket(&free)?, Some(&free))?;
+        print_row!("{name} is back as {free}, attach with `imkr -s {free}` or Ctrl+B S");
+        return Ok(());
+    }
     crate::persist::revive(name)?;
     client::start_server(&socket, Some(name))?;
     print_row!("{name} is back, attach with `imkr -s {name}` or Ctrl+B S");

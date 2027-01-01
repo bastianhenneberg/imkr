@@ -112,6 +112,16 @@ pub fn lock_file(path: &std::path::Path, wait: bool) -> std::io::Result<Option<s
     }
 }
 
+/// Whether two file names mean the same file here: on macOS the spelling of
+/// its letters usually does not count.
+pub fn same_file_name(one: &str, other: &str) -> bool {
+    if cfg!(target_os = "macos") {
+        one.eq_ignore_ascii_case(other)
+    } else {
+        one == other
+    }
+}
+
 /// Makes the folder `dir` with its parents if missing, for this account
 /// alone (0700 on Unix), and takes it back to that if it was open to
 /// others.

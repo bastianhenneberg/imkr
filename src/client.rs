@@ -690,10 +690,13 @@ fn ask_session_name(surface: &dyn Surface, host: Option<&str>, first: &str) -> R
             },
             name => name.to_owned(),
         };
-        if crate::protocol::valid_session_name(&name) {
+        before = if !crate::protocol::valid_session_name(&name) {
+            format!("{name:?}: letters, digits, - and _ only, up to 32\n")
+        } else if let Err(why) = crate::persist::check_name(&name) {
+            format!("{why}\n")
+        } else {
             return Ok(name);
-        }
-        before = format!("{name:?}: letters, digits, - and _ only, up to 32\n");
+        };
     }
 }
 
@@ -714,7 +717,8 @@ fn dir_session_name() -> Option<String> {
         .take(32)
         .collect();
     let name = name.trim_matches('-').to_owned();
-    crate::protocol::valid_session_name(&name).then_some(name)
+    (crate::protocol::valid_session_name(&name) && !crate::persist::kept_name(&name))
+        .then_some(name)
 }
 
 /// Forgets where the client was: that session is gone.
@@ -2298,9 +2302,17 @@ pub fn revive_stopped() -> Vec<String> {
         let Ok(socket) = session_socket(&dormant.name) else {
             continue;
         };
-        if UnixStream::connect(&socket).is_err() {
-            report.push(came_back(&name, start_server(&socket, Some(&dormant.name))));
+        if UnixStream::connect(&socket).is_ok() {
+            continue;
         }
+        // It ran before its name was refused (#2110).
+        if crate::persist::kept_name(&name) {
+            let started = crate::persist::rename_refused(&name)
+                .and_then(|free| start_server(&session_socket(&free)?, Some(&free)));
+            report.push(came_back(&name, started));
+            continue;
+        }
+        report.push(came_back(&name, start_server(&socket, Some(&dormant.name))));
     }
     report
 }
@@ -2926,6 +2938,11 @@ pub fn start_server_in(
     session: Option<&str>,
     dir: Option<&Path>,
 ) -> Result<UnixStream> {
+    // Every new session comes by here, also one asked for by name only.
+    if !is_own_socket(path, std::env::var_os("IMKR_SOCKET").as_deref()) {
+        let own = crate::protocol::session_name();
+        crate::persist::path_for(session.unwrap_or(&own))?;
+    }
     // A socket file without a server behind it is left over from a crash.
     let _ = std::fs::remove_file(path);
 

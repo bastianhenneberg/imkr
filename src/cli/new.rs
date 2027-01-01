@@ -340,6 +340,9 @@ fn start_session(socket: &mut PathBuf, reuse: Option<Reuse>, dir: Option<&Path>)
         name = free;
     }
     if std::os::unix::net::UnixStream::connect(&*socket).is_err() {
+        if std::env::var_os("IMKR_SOCKET").is_none() {
+            crate::persist::check_name(&name)?;
+        }
         let dormant = crate::persist::dormant_sessions(&[])
             .into_iter()
             .find(|d| d.name == name);

@@ -1170,6 +1170,8 @@ impl App {
         if std::env::var_os("IMKR_SOCKET").is_some() {
             return Err("a session on a socket from IMKR_SOCKET has no name to change".into());
         }
+        // Before anything moves: the layout goes over what is there.
+        persist::path_for(name).map_err(|e| format!("{e:#}"))?;
         let socket = protocol::session_socket(name).map_err(|e| e.to_string())?;
         if UnixStream::connect(&socket).is_ok() {
             return Err(format!("there is a session called {name} already"));
@@ -1184,7 +1186,11 @@ impl App {
         protocol::set_session_name(name);
         self.socket = socket;
         let state = persist::path().ok();
-        if let (Some(from), Some(to)) = (&self.state_path, &state) {
+        let from = self
+            .state_path
+            .take()
+            .or_else(|| persist::own_over_kept(&old_name, &self.session_id));
+        if let (Some(from), Some(to)) = (&from, &state) {
             // The history goes by the session id, it stays where it is.
             let _ = std::fs::rename(from, to);
         }
@@ -1479,6 +1485,23 @@ impl App {
         if place.host.is_some() && !self.active_caps().is_some_and(|caps| caps.hosts) {
             self.flash =
                 Some("this terminal's imkr is too old for other machines, reattach".into());
+            return;
+        }
+        // One that ran before its name was refused (#2110).
+        if place.host.is_none()
+            && persist::kept_name(&place.name)
+            && self.dormant_of(place).is_some()
+        {
+            match persist::rename_refused(&place.name) {
+                Ok(name) => self.switch_session(
+                    Place {
+                        name,
+                        ..place.clone()
+                    }
+                    .target(),
+                ),
+                Err(e) => self.flash = Some(format!("{} cannot come back: {e:#}", place.name)),
+            }
             return;
         }
         // A session closed on purpose comes back from the hive `last` first,

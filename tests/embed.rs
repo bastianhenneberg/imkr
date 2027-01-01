@@ -746,3 +746,110 @@ fn a_server_leads_no_client_out_of_its_directory() {
     let heard = heard.lock().unwrap();
     assert_eq!(heard.matches("not switched").count(), 3, "{heard}");
 }
+
+/// imkr's own files lie beside the sessions' layouts: a session named like
+/// one was saved over it, and the file went with the session. Contacts and
+/// their keys were gone (#2110).
+#[test]
+fn no_session_takes_the_place_of_a_file_of_imkr() {
+    let world = World::new("kept");
+    let imkr = |args: &[&str]| {
+        let out = world
+            .command(env!("CARGO_BIN_EXE_imkr"))
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let said = [out.stdout, out.stderr].concat();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&said).into_owned(),
+        )
+    };
+    let state = world.root.join("state/imkr");
+    let templates = world.root.join("templates");
+    for dir in [&state, &templates] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(templates.join("one.toml"), "[[window]]\nname = \"w\"\n").unwrap();
+    let held = r#"[{"name":"bob","token":"t"}]"#;
+    // The last one is no file of this imkr: one that a newer imkr keeps.
+    for name in [
+        "contacts",
+        "remote-devices",
+        "marks",
+        "computer-use",
+        "newer",
+    ] {
+        let file = state.join(format!("{name}.json"));
+        for args in [
+            &["-s", name, "new", "--start"][..],
+            &["template", "start", "one", name],
+            &["forget", name],
+            &["-s", name, "kill-server"],
+        ] {
+            std::fs::write(&file, held).unwrap();
+            let (fine, said) = imkr(args);
+            assert!(!fine, "{args:?}: {said}");
+            let left = std::fs::read_to_string(&file).unwrap_or_default();
+            assert_eq!(left, held, "{args:?}: {said}");
+        }
+    }
+
+    // One that an imkr up to 0.21.229 saved over the contacts comes back under
+    // another name, and the file is free again.
+    assert!(imkr(&["template", "start", "one", "old"]).0);
+    let layout = world.root.join("state/imkr/old.json");
+    eventually("the layout is saved", || layout.exists());
+    let saved = std::fs::read(&layout).unwrap();
+    assert!(imkr(&["-s", "old", "kill-server"]).0);
+    let contacts = state.join("contacts.json");
+    std::fs::write(&contacts, &saved).unwrap();
+    // Running since before the update: it is not saved, and its end leaves the
+    // file as it is.
+    let mut server = world
+        .command(env!("CARGO_BIN_EXE_imkr"))
+        .arg("server")
+        .env("IMKR_SESSION", "contacts")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    eventually("the server runs", || imkr(&["-s", "contacts", "list"]).0);
+    assert!(imkr(&["-s", "contacts", "kill-server"]).0);
+    let mut said = String::new();
+    server
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut said)
+        .unwrap();
+    server.wait().unwrap();
+    assert!(
+        said.contains("contacts.json holds this session's layout"),
+        "{said}"
+    );
+    assert_eq!(std::fs::read(&contacts).unwrap(), saved);
+    let (fine, said) = imkr(&["-s", "contacts", "new", "--start"]);
+    assert!(!fine && said.contains("imkr revive contacts"), "{said}");
+    let (fine, said) = imkr(&["revive", "contacts"]);
+    assert!(fine && said.contains("back as contacts-2"), "{said}");
+    assert!(!contacts.exists());
+    std::fs::write(&contacts, held).unwrap();
+
+    // The default session's layout is in `session.json`.
+    assert!(imkr(&["-s", "default", "new", "--start"]).0);
+    let (fine, said) = imkr(&["-s", "session", "new", "--start", "--by", "bob:k/0"]);
+    assert!(!fine && said.contains("can be called session"), "{said}");
+
+    // Nor does a running one get such a name.
+    for name in ["contacts", "newer", "session"] {
+        let (fine, said) = imkr(&["-s", "default", "rename-session", name]);
+        assert!(!fine, "{name}: {said}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(state.join("contacts.json")).unwrap(),
+        held
+    );
+    assert!(imkr(&["-s", "default", "rename-session", "work"]).0);
+}
