@@ -287,7 +287,9 @@ address is the one the connection came from or went to, not the one it claims. T
   from another one: at home and over the VPN it is the same machine. Typed wrong, type it again: that
   moves only NAME, not the machine that answered at the wrong one.</li>
 <li><strong>Where a paired machine is</strong> shows in its ssh connection. What it says of its own address does not count,
-  and <code>imkr hosts add NAME ADDRESS</code> from there is refused for any address but the one it comes from.</li>
+  and <code>imkr hosts add NAME ADDRESS</code> from there is refused; <code>imkr hosts add NAME</code> makes it known here.
+  imkr asks it there, not by its name, which could be that of another machine; only a name of your
+  <code>~/.ssh/config</code>, or a host you added yourself, is asked the way you set up.</li>
 <li>A <strong>name of your <code>~/.ssh/config</code></strong> is yours, also if you only gave it a login or a port there: no machine from the register becomes a host here by one, be
   it new or renamed to it, as a machine picks its own name. A renamed one stays under the name it had here. For
   a new one <code>imkr hosts</code> says so; if it is the machine you have there, <code>imkr hosts add NAME</code> once.

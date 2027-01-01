@@ -76,6 +76,8 @@
     or `--host`, copy files with `imkr cp`, and use its screen. imkr here now opens no ssh connection to
     another machine for it (#2105). A bee it starts here in a new worktree still has git fetch from that
     repository's own remote, and `imkr upgrade` still downloads the release.
+    Nor does it lead imkr there by its name: one that calls itself like a third machine is asked where its
+    login comes from, not by that name, and a name that is an address is refused.
   - It could start a session here in the name of any pane (`--by`, `set-parent`, a hive it brought back), such
     as your keeper's, which then got the reports of its agents. Now that is always a pane on the machine itself,
     and only for a session it starts anew (#2106). In a hive or an archive that comes from another machine,

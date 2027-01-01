@@ -60,7 +60,7 @@ impl World {
         let outbox = dir.join("outbox").display().to_string();
         let ssh = format!(
             "if [ \"$1\" = -G ]; then for host; do :; done\n\
-             case \"$host\" in *\";\"*) exit 255;; carol|zoe|bob|Port|q7-*) ;;\n\
+             case \"$host\" in *\";\"*) exit 255;; carol|zoe|bob|Port|q7-*|1.2.3.4) ;;\n\
              port) echo 'port 2222';; *) host=far;; esac; echo \"hostname $host\"; exit 0; fi\n\
              case \" $* \" in *\" bob \"*) exit 255;; esac\nfor asked; do :; done\n\
              echo \"$*\" >> {ls}.asked\n\
@@ -1058,7 +1058,17 @@ fn a_paired_machine_does_not_move_another_one() {
     }
     // Nor one it does not know: this one would ask it again and again.
     assert!(!add("zoe").status.success());
-    let known = |name| world.gated(BOB, &["hosts", "add", name]).status.success();
+    let known = |name| {
+        let mut asked = command(&world.dir, env!("CARGO_BIN_EXE_imkr"));
+        asked.env("IMKR_GATED", BOB).args(["hosts", "add", name]);
+        let from = "100.64.0.5 50000 100.64.0.1 22";
+        asked
+            .env("SSH_CONNECTION", from)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
     assert!(!known("carol") && !known("zoe"));
     let state = world.dir.join("state/imkr");
     let register = std::fs::read_to_string(state.join("machines/register.json")).unwrap();
@@ -1127,6 +1137,102 @@ fn a_paired_machine_moves_itself_in_no_spelling_of_its_name() {
             );
         }
     }
+}
+
+/// A machine called like a third one was asked by that name, so that one was,
+/// with the user's own login (#2105).
+#[test]
+fn a_machine_called_like_another_one_is_asked_where_it_is() {
+    // `q7-nas` resolves, as the ssh config here says nothing of it.
+    let (own, third) = ("100.64.0.5", "q7-nas");
+    let add = |world: &World, from: Option<&str>| {
+        let mut asked = command(&world.dir, env!("CARGO_BIN_EXE_imkr"));
+        asked.env("IMKR_GATED", BOB).args(["hosts", "add"]);
+        if let Some(from) = from {
+            asked.env("SSH_CONNECTION", format!("{from} 50000 100.64.0.1 22"));
+        }
+        asked
+    };
+    let named = |session: &str, name: &str| {
+        World::with(session, &[], |dir| {
+            let entries = serde_json::json!([
+                { "name": name, "id": BOB, "at": 1, "user": "bo" },
+            ]);
+            known_here(dir, &entries, &[]);
+        })
+    };
+    let read = |world: &World, file: &str| {
+        std::fs::read_to_string(world.dir.join("state/imkr").join(file)).unwrap_or_default()
+    };
+    let world = named("like", third);
+    let out = add(&world, None).arg(third).output().unwrap();
+    assert!(!out.status.success(), "from nowhere: {out:?}");
+    assert!(!read(&world, "hosts").contains(third));
+    let out = add(&world, Some(own)).arg(third).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let asked = || std::fs::read_to_string(world.dir.join("ls.asked")).unwrap_or_default();
+    until("the server asked it", || {
+        asked().contains(&format!("-l bo -- {own} "))
+    });
+    let before = asked().lines().count();
+    let mut msg = command(&world.dir, env!("CARGO_BIN_EXE_imkr"));
+    msg.args(["msg", "q7-nas:x/0", "hello"]).output().unwrap();
+    assert!(asked().lines().count() > before);
+    assert!(!asked().contains(&format!(" {third} ")), "{}", asked());
+
+    // One the user typed an address for stays there.
+    let world = named("like-typed", third);
+    world.imkr(&["hosts", "add", third, "100.64.0.7", "--user", "me"]);
+    let routes = read(&world, "host-routes.json");
+    let out = add(&world, Some(own)).arg(third).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(routes.contains("100.64.0.7"), "{routes}");
+    assert_eq!(read(&world, "host-routes.json"), routes);
+
+    // An address is no name, also its own.
+    let world = named("like-ip", "1.2.3.4");
+    let out = add(&world, Some("1.2.3.4"))
+        .arg("1.2.3.4")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("is an address"), "{out:?}");
+    assert!(!read(&world, "hosts").contains("1.2.3.4"));
+}
+
+/// Nor does a host taken from the register go by such a name as long as the
+/// register does not say where it is: another machine may have said both.
+#[test]
+fn a_renamed_machine_keeps_its_way_until_the_new_one_is_known() {
+    let known = |at: &str| {
+        World::with(
+            if at.is_empty() { "ren-no" } else { "ren-at" },
+            &[],
+            |dir| {
+                let entries = serde_json::json!([
+                    { "name": "q7-nas", "id": BOB, "at": 1, "address": at },
+                ]);
+                known_here(dir, &entries, &[]);
+                let state = dir.join("state/imkr");
+                let ids = serde_json::json!({ "carol": { "id": BOB, "from_register": true } });
+                std::fs::write(state.join("machines/ids.json"), ids.to_string()).unwrap();
+                std::fs::write(state.join("hosts"), "carol").unwrap();
+                let routes = serde_json::json!({ "carol": { "address": "100.64.0.5" } });
+                std::fs::write(state.join("host-routes.json"), routes.to_string()).unwrap();
+            },
+        )
+    };
+    let (told, untold) = (known("100.64.0.6"), known(""));
+    let hosts = |world: &World| {
+        std::fs::read_to_string(world.dir.join("state/imkr/hosts")).unwrap_or_default()
+    };
+    until("it has its new name", || hosts(&told).contains("q7-nas"));
+    let asked = || std::fs::read_to_string(untold.dir.join("ls.asked")).unwrap_or_default();
+    until("the server asked its hosts", || {
+        asked().contains(" -- far ") && asked().contains(" -- 100.64.0.5 ")
+    });
+    assert!(!asked().contains(" q7-nas "), "{}", asked());
+    assert!(hosts(&untold).contains("carol"), "{}", hosts(&untold));
 }
 
 /// This machine fetches the hives and the archive of the others by itself.

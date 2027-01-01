@@ -110,7 +110,9 @@ address is the one the connection came from or went to, not the one it claims. T
   from another one: at home and over the VPN it is the same machine. Typed wrong, type it again: that
   moves only NAME, not the machine that answered at the wrong one.
 - **Where a paired machine is** shows in its ssh connection. What it says of its own address does not count,
-  and `imkr hosts add NAME ADDRESS` from there is refused for any address but the one it comes from.
+  and `imkr hosts add NAME ADDRESS` from there is refused; `imkr hosts add NAME` makes it known here.
+  imkr asks it there, not by its name, which could be that of another machine; only a name of your
+  `~/.ssh/config`, or a host you added yourself, is asked the way you set up.
 - A **name of your `~/.ssh/config`** is yours, also if you only gave it a login or a port there: no machine from the register becomes a host here by one, be
   it new or renamed to it, as a machine picks its own name. A renamed one stays under the name it had here. For
   a new one `imkr hosts` says so; if it is the machine you have there, `imkr hosts add NAME` once.

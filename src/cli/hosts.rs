@@ -70,8 +70,18 @@ pub fn hosts(args: &[String]) -> Result<()> {
             }
             // This machine would ask that one again and again, with its own
             // login.
-            if gated.is_some_and(|id| !crate::machines::is_its_own(name, &id)) {
-                bail!("a paired machine makes only itself known here, not {name}");
+            if let Some(id) = gated {
+                if !crate::machines::is_its_own(name, &id) {
+                    bail!("a paired machine makes only itself known here, not {name}");
+                }
+                if crate::machines::is_address(name) {
+                    bail!("{name} is an address: give that machine another `name` in its config");
+                }
+                // Nor by the name alone, which may lead to another machine
+                // that is called so. A host known here stays as it is.
+                if !client::known_hosts().contains(name) {
+                    route = crate::machines::login_route(&id, route.user)?;
+                }
             }
             crate::machines::register_add(name, &route)?;
             if !route.address.is_empty() {

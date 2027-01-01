@@ -25,7 +25,7 @@
 //! - `machines/known_hosts`: host keys of machines reached by address.
 
 use crate::locks::Recover;
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -1300,23 +1300,35 @@ fn before_agents(name: &str) -> Result<&str> {
     Ok(name)
 }
 
-/// Whether ssh takes `name` for an IPv4 address of the machine it runs on:
-/// one to four numbers, also in hex or octal, as in "127.1" or "0".
-fn is_own_address(name: &str) -> bool {
+/// The numbers of `name` where ssh takes it for an IPv4 address: one to four,
+/// also in hex or octal, as in "127.1" or "0".
+fn ipv4_numbers(name: &str) -> Option<Vec<u32>> {
     let number = |part: &str| match part.strip_prefix("0x") {
         Some(hex) => u32::from_str_radix(hex, 16),
         None if part.len() > 1 && part.starts_with('0') => u32::from_str_radix(part, 8),
         None => part.parse(),
     };
     let parts: Result<Vec<u32>, _> = name.split('.').map(number).collect();
-    match parts.as_deref() {
+    parts.ok().filter(|parts| parts.len() <= 4)
+}
+
+/// Whether ssh takes `name` for an IPv4 address of the machine it runs on.
+fn is_own_address(name: &str) -> bool {
+    match ipv4_numbers(name).as_deref() {
         // All four bytes in one.
-        Ok([all]) => *all == 0 || all >> 24 == 127,
-        Ok(parts @ [first, ..]) if parts.len() <= 4 => {
-            *first == 127 || parts.iter().all(|part| *part == 0)
-        }
-        _ => false,
+        Some([all]) => *all == 0 || all >> 24 == 127,
+        Some(parts) => parts[0] == 127 || parts.iter().all(|part| *part == 0),
+        None => false,
     }
+}
+
+/// Whether `name`, in any spelling, is an address to ssh and no name.
+pub fn is_address(name: &str) -> bool {
+    let name = name.trim().to_lowercase();
+    let bare = name.trim_matches(['[', ']']);
+    // The part after "%" says by which network.
+    let ip = bare.split_once('%').map_or(bare, |(ip, _)| ip);
+    ip.parse::<IpAddr>().is_ok() || ipv4_numbers(&folded(&name)).is_some()
 }
 
 /// Refuses a name that reads as this machine.
@@ -1684,6 +1696,22 @@ fn came_from() -> Option<IpAddr> {
     connection.split_whitespace().next()?.parse().ok()
 }
 
+/// How the machine `id`, which this login is from, is reached: where the
+/// login comes from, as `user`, or as whom it says to log in there.
+pub fn login_route(id: &str, user: String) -> Result<Route> {
+    let address = came_from().context("ssh does not say where this login comes from")?;
+    let known = || register().into_iter().find(|e| e.id == id);
+    let user = if user.is_empty() {
+        known().map_or_default(|e| e.user)
+    } else {
+        user
+    };
+    Ok(Route {
+        address: address.to_string(),
+        user,
+    })
+}
+
 /// Whether the login this runs in came from `address`.
 pub fn is_from(address: &str) -> bool {
     came_from().is_some_and(|ip| address.parse() == Ok(ip))
@@ -1911,12 +1939,15 @@ pub fn settle() -> Vec<String> {
             }
             continue;
         }
+        let reachable = !entry.address.is_empty() || ssh_knows(&entry.name);
         // Renamed: the same machine under its new name, no need to try.
         // Only names taken from the register; one added by hand stays.
         for old in remembered.iter().filter(|n| {
             **n != entry.name
                 && same(n)
                 && ids.get(*n).is_some_and(|h| h.from_register)
+                // The new name alone may lead to another machine.
+                && reachable
                 && is_free(entry)
         }) {
             drop_host(old);
@@ -1952,7 +1983,6 @@ pub fn settle() -> Vec<String> {
         if known.iter().any(same) {
             continue;
         }
-        let reachable = !entry.address.is_empty() || ssh_knows(&entry.name);
         let due = tried
             .get(&entry.key())
             .is_none_or(|at| now.saturating_sub(*at) >= try_again(paired, entry.at, now));
@@ -2204,6 +2234,36 @@ pub fn print_vpn() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A machine called that would be another one to ssh (#2105).
+    #[test]
+    fn an_address_is_no_name() {
+        for name in [
+            "100.64.0.9",
+            "127.1",
+            "0x64400009",
+            "1684275209",
+            "0144.64.9",
+            "::1",
+            "[fe80::1]",
+            "fe80::1%eth0",
+            "FD00::A",
+            "100.64.0.9.",
+        ] {
+            assert!(is_address(name), "{name}");
+        }
+        for name in [
+            "nas.example.org",
+            "laptop",
+            "pc7",
+            "7even",
+            "1.2.3.4.5",
+            "10.0.0.x",
+            "cafe",
+        ] {
+            assert!(!is_address(name), "{name}");
+        }
+    }
 
     #[test]
     fn imkr_never_shares_the_users_ssh_master() {
