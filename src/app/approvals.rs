@@ -454,7 +454,7 @@ mod tests {
             asks: Asks {
                 tool: "Bash".into(),
                 input: format!("touch {id}"),
-                is_command: true,
+                command_at: Some(0),
                 ..Asks::default()
             },
             timeout: None,
@@ -591,7 +591,7 @@ mod tests {
         Asks {
             tool: "Bash".into(),
             input: command.into(),
-            is_command: true,
+            command_at: Some(0),
             ..Asks::default()
         }
     }
@@ -1232,6 +1232,10 @@ mod tests {
     #[test]
     fn a_dialog_that_says_something_new_is_read_again() {
         let (mut app, mut asks) = looked_at("new-words", "touch a");
+        draw_with(&app, "touch a", " It hides something\r\n");
+        inbox(&app, 110, 40);
+        assert!(press(&mut app, 'y').contains("only just now"));
+        look_on(&app);
         draw_with(&app, "touch a", " It may not be what it seems\r\n");
         assert!(press(&mut app, 'y').contains("read it again"));
         inbox(&app, 110, 40);

@@ -11,7 +11,8 @@ use crate::{plain, question};
 /// is for is marked as its own words. `timeout` is when the command would be
 /// ended, in milliseconds.
 pub fn card(asks: &Asks, timeout: Option<u64>, width: usize) -> Vec<String> {
-    let command = &asks.input;
+    let command = asks.command().unwrap_or(&asks.input);
+    let settings = asks.settings();
     let mut rows = vec![format!(
         "may it use {}, this once:",
         plain::visible(&asks.tool)
@@ -22,8 +23,8 @@ pub fn card(asks: &Asks, timeout: Option<u64>, width: usize) -> Vec<String> {
         let blanks = "\\u{20}".repeat(line.len() - text.len());
         rows.extend(barred("│ ", "↪ ", &format!("{text}{blanks}"), width));
     }
-    if !asks.settings.is_empty() {
-        rows.extend(barred("with ", "with ", &asks.settings, width));
+    if !settings.is_empty() {
+        rows.extend(barred("with ", "with ", settings, width));
     }
     if let Some(ms) = timeout {
         rows.push(format!("ended after {} s", ms.div_ceil(1000)));

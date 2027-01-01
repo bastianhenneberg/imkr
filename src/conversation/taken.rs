@@ -96,7 +96,7 @@ mod tests {
         let asks = Asks {
             tool: "Bash".into(),
             input: "touch a".into(),
-            is_command: true,
+            command_at: Some(0),
             ..Asks::default()
         };
         // The same command was allowed before, and is asked for again.
