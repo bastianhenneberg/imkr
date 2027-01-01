@@ -2,7 +2,9 @@
 //! file, since imkr's servers write theirs as a whole.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
+
+use crate::fontconfig;
 
 /// As terminals count it, in points: 12 are 16 pixels.
 const FONT_SIZE: f32 = 12.;
@@ -84,13 +86,9 @@ pub fn monospace() -> Option<String> {
     if cfg!(target_os = "macos") {
         return Some("Menlo".to_owned());
     }
-    let said = Command::new("fc-match")
-        .args(["--format", "%{family[0]}", "monospace"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    let name = String::from_utf8(said.stdout).ok()?;
+    let asked = ["--format", "%{family[0]}", "monospace"];
+    let said = fontconfig::said(Command::new("fc-match").args(asked))?;
+    let name = String::from_utf8(said).ok()?;
     Some(name.trim().to_owned()).filter(|name| !name.is_empty())
 }
 

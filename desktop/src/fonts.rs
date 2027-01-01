@@ -12,12 +12,13 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::Arc;
 
 use gpui_kit::{Font, FontStyle, FontWeight, Pixels, SharedString, TextSystem, px};
 use skrifa::{FontRef, MetadataProvider as _};
 
+use crate::fontconfig;
 use crate::runs::Face;
 
 /// The window's own font, among the numbers of fonts.
@@ -198,7 +199,17 @@ impl Fonts {
         let installed = match &self.installed {
             Found::These(installed) => Arc::clone(installed),
             Found::Never => return Pick::Written(Written::PLAIN),
-            Found::NotYet => return Pick::Later,
+            // The own font's characters need not wait for the others. Its
+            // pictures do: another font may have them in colour.
+            Found::NotYet => {
+                let font = self.face(OWN, face);
+                let has = |c| system.width(&font, self.size, c).is_some();
+                return if !is_picture(text, room == Room::Wide) && text.chars().all(has) {
+                    Pick::Written(Written::PLAIN)
+                } else {
+                    Pick::Later
+                };
+            }
         };
         let known = self.known.get(&(face, room));
         if let Some(pick) = known.and_then(|known| known.get(text)) {
@@ -396,8 +407,8 @@ fn is_picture(text: &str, wide: bool) -> bool {
     (wide && !sign) || text.contains('\u{fe0f}')
 }
 
-/// The installed fonts as the system orders them for `font`. Takes a tenth of
-/// a second: not for the window's thread.
+/// The installed fonts as the system orders them for `font`, or `None` if it
+/// does not say. Takes a tenth of a second: not for the window's thread.
 pub fn installed(font: &str, system: &TextSystem) -> Option<Installed> {
     if !cfg!(target_os = "linux") {
         return None;
@@ -413,23 +424,16 @@ pub fn installed(font: &str, system: &TextSystem) -> Option<Installed> {
                 .chain([c])
         })
         .collect();
-    let said = Command::new("fc-match")
-        .args([
-            "--all",
-            "--format",
-            format,
-            "--",
-            &format!("{font},monospace"),
-        ])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+    let said = fontconfig::said(Command::new("fc-match").args([
+        "--all",
+        "--format",
+        format,
+        "--",
+        &format!("{font},monospace"),
+    ]))?;
     let names = system.all_font_names();
     let names: std::collections::HashSet<&str> = names.iter().map(String::as_str).collect();
-    let installed = listed(&String::from_utf8_lossy(&said.stdout), |name| {
-        names.contains(name)
-    });
+    let installed = listed(&String::from_utf8_lossy(&said), |name| names.contains(name));
     (!installed.0.is_empty()).then_some(installed)
 }
 
@@ -749,7 +753,17 @@ Empty\t80\t0\tFalse\t0\t/f/empty.ttf\t
         let plain = Pick::Written(Written::PLAIN);
         fonts.fit(px(16.), px(10.));
         assert_eq!(pick(&mut fonts, "a", Room::Cell), plain);
-        assert_eq!(pick(&mut fonts, "✈", Room::Cell), Pick::Later);
+        // What the own font has is there from the start.
+        assert_eq!(pick(&mut fonts, "✔", Room::Cell), plain);
+        for (text, room) in [
+            ("✈", Room::Cell),
+            // A mark it lacks, and a picture.
+            ("✔\u{301}", Room::Cell),
+            ("✔\u{fe0f}", Room::Wide),
+            ("✔", Room::Wide),
+        ] {
+            assert_eq!(pick(&mut fonts, text, room), Pick::Later, "{text}");
+        }
         assert!(fonts.order().is_none(), "nothing is known to be installed");
 
         fonts.found(Some(installed()));
