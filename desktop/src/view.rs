@@ -1,0 +1,774 @@
+//! The window: paints the grid, hands on keys and mouse, and says why a
+//! session is gone when nobody asked for that.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use futures::StreamExt;
+use futures::channel::mpsc::UnboundedReceiver;
+use gpui_kit::{
+    BorderStyle, Bounds, ClipboardItem, ContentMask, Context, Corners, Edges, FocusHandle, Font,
+    FontId, FontStyle, FontWeight, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
+    Render, ScrollEvent, Styled, TextRun, Window, canvas, div, fill, outline, point, px, quad, rgb,
+    size, transparent_black,
+};
+use imkr::embed::event::{Event, KeyEventKind, MouseEventKind};
+use imkr::embed::grid::{FollowedColours, Rgb, TerminalColours};
+use imkr::embed::plain;
+
+use crate::boxes::{self, Shape, Turn};
+use crate::keys::{Pressed, pressed};
+use crate::mouse::{Cells, Wheel};
+use crate::palette::Palette;
+use crate::runs::{self, Drawn, Face, Row};
+use crate::screen::{Room, Screen, Told};
+use crate::settings::Settings;
+use crate::times::{self, Times};
+use crate::{clipboard, mouse};
+
+/// Between the window's edge and the cells.
+const MARGIN: Pixels = px(8.);
+/// How often the theme is looked at.
+const THEME_EVERY: Duration = Duration::from_secs(1);
+const TITLE: &str = "imkr";
+/// A program names the window as it likes; a title bar has an end.
+const LONGEST_TITLE: usize = 120;
+
+/// What the window is to show instead of a session, or above it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Message {
+    pub title: String,
+    pub lines: Vec<String>,
+}
+
+/// Starts the client on the screen it is given, or why there is none.
+pub type Start = Result<StartClient, Message>;
+type StartClient = Box<dyn FnOnce(Arc<Screen>)>;
+
+pub struct View {
+    screen: Arc<Screen>,
+    /// Waits until the window's size is known.
+    start: Option<StartClient>,
+    focus: FocusHandle,
+    font: FontChoice,
+    colours: FollowedColours,
+    palette: Palette,
+    cells: Cells,
+    /// The button held down, and the cell the mouse was last in.
+    held: Option<MouseButton>,
+    mouse_at: Option<(u16, u16)>,
+    wheel: Wheel,
+    title: String,
+    /// The session is gone, for this reason.
+    over: Option<Message>,
+    /// A fault in the settings, until it is clicked away.
+    notice: Option<Message>,
+    times: Option<Rc<RefCell<Times>>>,
+}
+
+/// The font and its size in pixels.
+#[derive(Clone)]
+struct FontChoice {
+    font: Font,
+    size: Pixels,
+}
+
+/// The font as measured for the screen the window is on.
+#[derive(Clone)]
+struct Measured {
+    choice: FontChoice,
+    /// From a row's upper edge down to the line letters stand on.
+    baseline: Pixels,
+    /// One pixel of the screen or more, for lines.
+    stroke: Pixels,
+    cell: gpui_kit::Size<Pixels>,
+    /// From the window's edge to the cells.
+    margin: Pixels,
+    /// The screen's pixels in one of the window's.
+    scale: f32,
+}
+
+impl FontChoice {
+    fn of(settings: &Settings) -> Self {
+        let family = settings
+            .font
+            .clone()
+            .or_else(crate::settings::monospace)
+            .unwrap_or_else(|| "monospace".to_owned());
+        Self {
+            font: gpui_kit::font(family),
+            // Points, 72 to an inch, in pixels, 96 to one.
+            size: px(settings.font_size * 96. / 72.),
+        }
+    }
+
+    fn face(&self, face: Face) -> Font {
+        Font {
+            weight: if face.bold {
+                FontWeight::BOLD
+            } else {
+                FontWeight::NORMAL
+            },
+            style: if face.italic {
+                FontStyle::Italic
+            } else {
+                FontStyle::Normal
+            },
+            ..self.font.clone()
+        }
+    }
+
+    /// Cells end on whole pixels of the screen: otherwise the colours behind
+    /// neighbouring ones leave a seam.
+    fn measured(&self, window: &Window) -> Measured {
+        let text = window.text_system();
+        let id = text.resolve_font(&self.font);
+        let scale = window.scale_factor();
+        let snapped =
+            |length: Pixels, whole: fn(f32) -> f32| px(whole(length / px(1.) * scale) / scale);
+        let advance = text.ch_advance(id, self.size).unwrap_or(self.size * 0.6);
+        let ascent = text.ascent(id, self.size);
+        // Below the line letters stand on, so a system may call it negative.
+        let descent = text.descent(id, self.size).abs();
+        let least = px(1. / scale);
+        Measured {
+            choice: self.clone(),
+            baseline: snapped(ascent, f32::round),
+            stroke: snapped(self.size / 14., f32::round).max(least),
+            cell: size(
+                snapped(advance, f32::round).max(least),
+                snapped(ascent + descent, f32::ceil).max(least),
+            ),
+            margin: snapped(MARGIN, f32::round),
+            scale,
+        }
+    }
+}
+
+fn colour([red, green, blue]: Rgb) -> Hsla {
+    rgb(u32::from_be_bytes([0, red, green, blue])).into()
+}
+
+impl View {
+    /// A window on `screen`, which `told` hears from. `start` runs the
+    /// client; without one `message` says why there is none.
+    pub fn new(
+        (screen, told): (Arc<Screen>, UnboundedReceiver<Told>),
+        settings: &Settings,
+        start: Start,
+        notice: Option<Message>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        cx.observe_window_activation(window, |_, _, cx| cx.notify())
+            .detach();
+        let mut colours = FollowedColours::default();
+        let palette = Palette(colours.changed().unwrap_or(TerminalColours::DARK));
+        let (start, over) = match start {
+            Ok(start) => (Some(start), None),
+            Err(message) => (None, Some(message)),
+        };
+        Self::listen(told, window, cx);
+        Self::follow_theme(cx);
+        let times = Times::from_env().map(|times| Rc::new(RefCell::new(times)));
+        if let Some(times) = &times {
+            keep_times(times, window, cx);
+        }
+        Self {
+            screen,
+            start,
+            focus,
+            font: FontChoice::of(settings),
+            colours,
+            palette,
+            cells: Cells::default(),
+            held: None,
+            mouse_at: None,
+            wheel: Wheel::default(),
+            title: String::new(),
+            over,
+            notice,
+            times,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn cells(&self) -> Cells {
+        self.cells
+    }
+
+    /// Why the session is not shown any more.
+    #[cfg(test)]
+    pub fn over(&self) -> Option<Message> {
+        self.over.clone()
+    }
+
+    fn listen(mut told: UnboundedReceiver<Told>, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            while let Some(news) = told.next().await {
+                let heard = this.update_in(cx, |this, window, cx| this.hear(news, window, cx));
+                if heard.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn follow_theme(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(THEME_EVERY).await;
+                let looked = this.update(cx, |this, cx| {
+                    if let Some(colours) = this.colours.changed() {
+                        this.palette = Palette(colours);
+                        cx.notify();
+                    }
+                });
+                if looked.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn hear(&mut self, news: Told, window: &mut Window, cx: &mut Context<Self>) {
+        match news {
+            Told::Picture => {
+                let title = self.screen.look(|grid, _| grid.title());
+                self.name(title.as_deref().unwrap_or_default(), window);
+                // `look` took the news as seen, so it must be painted.
+                cx.notify();
+            }
+            Told::Copied(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Told::Ended(None) => window.remove_window(),
+            Told::Ended(Some(why)) => {
+                self.over = Some(Message {
+                    title: "The session is not shown any more".to_owned(),
+                    lines: vec![
+                        plain::line(&why),
+                        "If it still runs, it goes on. Close this window and start imkr-desktop \
+                         again."
+                            .to_owned(),
+                    ],
+                });
+                self.name("", window);
+                cx.notify();
+            }
+        }
+    }
+
+    fn name(&mut self, title: &str, window: &mut Window) {
+        let title = window_title(title);
+        if title != self.title {
+            window.set_window_title(&title);
+            self.title = title;
+        }
+    }
+
+    fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if self.over.is_some() {
+            return;
+        }
+        match pressed(&event.keystroke) {
+            Pressed::Keys(keys) => {
+                if let Some(times) = &self.times {
+                    times.borrow_mut().key();
+                }
+                for mut key in keys {
+                    // A terminal repeats a key that is held as more of them.
+                    key.kind = KeyEventKind::Press;
+                    self.screen.send(Event::Key(key));
+                }
+            }
+            Pressed::Paste => {
+                let text = cx.read_from_clipboard().and_then(|item| item.text());
+                if let Some(text) = text.as_deref().and_then(clipboard::pasted) {
+                    self.screen.send(Event::Paste(text));
+                }
+            }
+            Pressed::Nothing => {}
+        }
+        cx.stop_propagation();
+    }
+
+    fn pointed(&mut self, kind: MouseEventKind, at: (u16, u16), held: gpui_kit::Modifiers) {
+        self.mouse_at = Some(at);
+        if self.over.is_none() {
+            self.screen.send(Event::Mouse(mouse::event(kind, at, held)));
+        }
+    }
+
+    fn mouse_down(&mut self, event: &MouseDownEvent) {
+        if let Some(button) = mouse::button(event.button) {
+            self.held = Some(event.button);
+            let at = self.cells.at(event.position);
+            self.pointed(MouseEventKind::Down(button), at, event.modifiers);
+        }
+    }
+
+    fn mouse_up(&mut self, event: &MouseUpEvent) {
+        // Only what was pressed in here is let go in here.
+        if self.held != Some(event.button) {
+            return;
+        }
+        self.held = None;
+        if let Some(button) = mouse::button(event.button) {
+            let at = self.cells.at(event.position);
+            self.pointed(MouseEventKind::Up(button), at, event.modifiers);
+        }
+    }
+
+    /// Said once per cell, as a terminal does.
+    fn mouse_moved(&mut self, event: &MouseMoveEvent) {
+        let at = self.cells.at(event.position);
+        if self.mouse_at == Some(at) {
+            return;
+        }
+        let kind = match self.held.and_then(mouse::button) {
+            Some(button) => MouseEventKind::Drag(button),
+            None => MouseEventKind::Moved,
+        };
+        self.pointed(kind, at, event.modifiers);
+    }
+
+    fn wheel_turned(&mut self, event: &ScrollEvent) {
+        let at = self.cells.at(event.position);
+        for step in self
+            .wheel
+            .turned(event.delta, self.cells.cell, event.modifiers)
+        {
+            self.pointed(step, at, event.modifiers);
+        }
+    }
+
+    /// As many cells as fit, and the session told if they are others.
+    fn lay_out(&mut self, font: &Measured, window: &Window) {
+        let view = window.viewport_size();
+        let count = |length: Pixels, cell: Pixels| {
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "floats turn into the nearest number there is"
+            )]
+            let count = ((length - font.margin * 2.) / cell).floor() as u16;
+            count.max(1)
+        };
+        self.cells = Cells {
+            origin: point(font.margin, font.margin),
+            cell: font.cell,
+            cols: count(view.width, font.cell.width),
+            rows: count(view.height, font.cell.height),
+        };
+        let pixels = |length: Pixels| {
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "floats turn into the nearest number there is"
+            )]
+            let pixels = (length / px(1.) * window.scale_factor()).round() as u16;
+            pixels
+        };
+        self.screen.resize(Room {
+            cols: self.cells.cols,
+            rows: self.cells.rows,
+            cell: (pixels(font.cell.width), pixels(font.cell.height)),
+        });
+        if let Some(start) = self.start.take() {
+            start(Arc::clone(&self.screen));
+        }
+    }
+
+    fn message(&self, message: &Message) -> gpui_kit::Div {
+        let colours = &self.palette.0;
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_4()
+            .max_w(px(640.))
+            .border_1()
+            .border_color(colour(colours.sixteen[8]))
+            .bg(colour(colours.background))
+            .text_color(colour(colours.foreground))
+            .font_family(self.font.font.family.clone())
+            .text_size(self.font.size)
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(colour(colours.sixteen[3]))
+                    .child(message.title.clone()),
+            )
+            .children(message.lines.iter().map(|line| div().child(line.clone())))
+    }
+}
+
+/// `said` as the window's title: in one line, without control characters.
+fn window_title(said: &str) -> String {
+    let title = plain::line(said);
+    if title.is_empty() {
+        return TITLE.to_owned();
+    }
+    if title.chars().count() > LONGEST_TITLE {
+        let cut: String = title.chars().take(LONGEST_TITLE - 1).collect();
+        return format!("{cut}…");
+    }
+    title
+}
+
+fn keep_times(times: &Rc<RefCell<Times>>, window: &Window, cx: &mut Context<View>) {
+    let card = window.gpu_specs().map_or_else(
+        || "unknown graphics card".to_owned(),
+        |gpu| {
+            let soft = if gpu.is_software_emulated {
+                ", software rendering"
+            } else {
+                ""
+            };
+            format!(
+                "{}, {} {}{soft}",
+                gpu.device_name, gpu.driver_name, gpu.driver_info
+            )
+        },
+    );
+    times
+        .borrow_mut()
+        .about(format!("{card}\nscale {}", window.scale_factor()));
+    let last = Rc::clone(times);
+    cx.on_release(move |_, _| last.borrow_mut().write())
+        .detach();
+    let times = Rc::downgrade(times);
+    cx.spawn(async move |_, cx| {
+        loop {
+            cx.background_executor().timer(times::EVERY).await;
+            let Some(times) = times.upgrade() else {
+                return;
+            };
+            times.borrow_mut().write();
+        }
+    })
+    .detach();
+}
+
+impl Render for View {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let font = self.font.measured(window);
+        self.lay_out(&font, window);
+        let this = cx.entity();
+        let picture = Picture {
+            screen: Arc::clone(&self.screen),
+            font,
+            palette: self.palette,
+            active: window.is_window_active(),
+            times: self.times.clone(),
+        };
+        let shown = self.over.is_none().then(|| {
+            canvas(
+                |_, _, _| (),
+                move |bounds, (), window, _| {
+                    hear_mouse(&this, window);
+                    picture.paint(bounds.origin, window);
+                },
+            )
+            .absolute()
+            .size_full()
+        });
+        div()
+            .size_full()
+            .bg(colour(self.palette.0.background))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event, _, cx| this.key(event, cx)))
+            .children(shown)
+            .children(self.over.as_ref().map(|message| {
+                div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(self.message(message))
+            }))
+            .children(self.notice.as_ref().map(|message| {
+                self.message(message)
+                    .absolute()
+                    .top_4()
+                    .right_4()
+                    .occlude()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.notice = None;
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                    )
+            }))
+    }
+}
+
+/// For the whole window, so that a mouse dragged out of the cells, or let
+/// go outside of them, is heard of too.
+fn hear_mouse(view: &gpui_kit::Entity<View>, window: &mut Window) {
+    macro_rules! hear {
+        ($event:ty, $handle:ident) => {{
+            let view = view.clone();
+            window.on_mouse_event(move |event: &$event, phase, _, cx| {
+                if phase.bubble() {
+                    view.update(cx, |view, _| view.$handle(event));
+                }
+            });
+        }};
+    }
+    hear!(MouseDownEvent, mouse_down);
+    hear!(MouseUpEvent, mouse_up);
+    hear!(MouseMoveEvent, mouse_moved);
+    hear!(ScrollEvent, wheel_turned);
+}
+
+/// What painting needs, apart from the view: it runs after `render`.
+struct Picture {
+    screen: Arc<Screen>,
+    font: Measured,
+    palette: Palette,
+    active: bool,
+    times: Option<Rc<RefCell<Times>>>,
+}
+
+impl Picture {
+    fn paint(&self, window_at: Point<Pixels>, window: &mut Window) {
+        let began = Instant::now();
+        let origin = window_at + point(self.font.margin, self.font.margin);
+        let (rows, cursor, drawn) = self.screen.look(|grid, drawn| {
+            let cursor = (!grid.hide_cursor()).then(|| grid.cursor_position());
+            let (count, _) = grid.size();
+            let rows: Vec<Row> = (0..count)
+                .map(|row| {
+                    let here = cursor.filter(|at| self.active && at.0 == row);
+                    runs::row(grid, row, &self.palette, here.map(|at| at.1))
+                })
+                .collect();
+            (rows, cursor, drawn)
+        });
+        let cell = self.font.cell;
+        for (i, row) in (0u16..).zip(&rows) {
+            let at = point(origin.x, origin.y + cell.height * f32::from(i));
+            self.paint_row(row, at, window);
+        }
+        // Without the keyboard the cursor is a frame.
+        if let Some((row, col)) = cursor.filter(|_| !self.active) {
+            let at = point(
+                origin.x + cell.width * f32::from(col),
+                origin.y + cell.height * f32::from(row),
+            );
+            window.paint_quad(outline(
+                Bounds::new(at, cell),
+                colour(self.palette.0.cursor),
+                BorderStyle::Solid,
+            ));
+        }
+        if let Some(times) = &self.times {
+            times.borrow_mut().painted(began, drawn);
+        }
+    }
+
+    fn paint_row(&self, row: &Row, at: Point<Pixels>, window: &mut Window) {
+        let Measured {
+            choice,
+            baseline,
+            stroke,
+            cell,
+            ..
+        } = &self.font;
+        let left = |col: u16| at.x + cell.width * f32::from(col);
+        for span in &row.grounds {
+            let area = Bounds::new(
+                point(left(span.from), at.y),
+                size(cell.width * f32::from(span.to - span.from), cell.height),
+            );
+            window.paint_quad(fill(area, colour(span.colour)));
+        }
+        for span in &row.underlines {
+            let area = Bounds::new(
+                point(left(span.from), at.y + *baseline + *stroke),
+                size(cell.width * f32::from(span.to - span.from), *stroke),
+            );
+            window.paint_quad(fill(area, colour(span.colour)));
+        }
+        for drawn in &row.drawn {
+            self.paint_drawn(drawn, point(left(drawn.col), at.y), window);
+        }
+        if row.text.is_empty() {
+            return;
+        }
+        let runs: Vec<TextRun> = row
+            .faces()
+            .into_iter()
+            .map(|(len, face)| TextRun {
+                len,
+                font: choice.face(face),
+                color: Hsla::default(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            })
+            .collect();
+        let laid = window
+            .text_system()
+            .layout_line(&row.text, choice.size, &runs, None);
+        // Where the font put the character a glyph belongs to: its marks
+        // keep their place beside it.
+        let mut start: Option<(usize, Pixels)> = None;
+        for run in &laid.runs {
+            for glyph in &run.glyphs {
+                let Some(character) = row.glyph_at(glyph.index) else {
+                    continue;
+                };
+                let first = match start {
+                    Some((of, x)) if of == character.at => x,
+                    _ => glyph.position.x,
+                };
+                start = Some((character.at, first));
+                let place = point(
+                    left(character.col) + (glyph.position.x - first),
+                    at.y + *baseline + glyph.position.y,
+                );
+                paint_glyph(
+                    glyph,
+                    run.font_id,
+                    place,
+                    choice.size,
+                    character.colour,
+                    window,
+                );
+            }
+        }
+    }
+
+    fn paint_drawn(&self, drawn: &Drawn, at: Point<Pixels>, window: &mut Window) {
+        let Measured {
+            stroke,
+            cell,
+            scale,
+            ..
+        } = &self.font;
+        let pixels = |length: Pixels| (length / px(1.) * scale).round();
+        let length = |pixels: f32| px(pixels / scale);
+        let room = boxes::Cell {
+            width: pixels(cell.width),
+            height: pixels(cell.height),
+            line: pixels(*stroke),
+        };
+        let colour = colour(drawn.colour);
+        match boxes::shape(drawn.what, room) {
+            Some(Shape::Blocks(blocks)) => {
+                for block in blocks {
+                    let area = Bounds::new(
+                        at + point(length(block.x), length(block.y)),
+                        size(length(block.width), length(block.height)),
+                    );
+                    window.paint_quad(fill(area, colour.opacity(block.cover)));
+                }
+            }
+            Some(Shape::Corner(turn)) => {
+                let middle = point(
+                    length(room.middle(room.width)),
+                    length(room.middle(room.height)),
+                );
+                paint_corner(
+                    turn,
+                    Bounds::new(at, *cell),
+                    middle,
+                    *stroke,
+                    colour,
+                    window,
+                );
+            }
+            None => {}
+        }
+    }
+}
+
+/// A quarter of a round frame that reaches far out of its cell, of which the
+/// cell shows its part.
+fn paint_corner(
+    turn: Turn,
+    cell: Bounds<Pixels>,
+    middle: Point<Pixels>,
+    stroke: Pixels,
+    colour: Hsla,
+    window: &mut Window,
+) {
+    let far = cell.size.width.max(cell.size.height) * 2.;
+    let none = px(0.);
+    let across = |turned: bool, from: Pixels| if turned { from } else { from + stroke - far };
+    let frame = Bounds::new(
+        cell.origin + point(across(turn.right, middle.x), across(turn.down, middle.y)),
+        size(far, far),
+    );
+    let radius = (cell.size.width - middle.x).min(cell.size.height - middle.y);
+    let round = |right, down| {
+        if turn == (Turn { right, down }) {
+            radius
+        } else {
+            none
+        }
+    };
+    let side = |there: bool| if there { stroke } else { none };
+    let line = quad(
+        frame,
+        Corners {
+            top_left: round(true, true),
+            top_right: round(false, true),
+            bottom_right: round(false, false),
+            bottom_left: round(true, false),
+        },
+        transparent_black(),
+        Edges {
+            top: side(turn.down),
+            right: side(!turn.right),
+            bottom: side(!turn.down),
+            left: side(turn.right),
+        },
+        colour,
+        BorderStyle::Solid,
+    );
+    window.with_content_mask(Some(ContentMask { bounds: cell }), |window| {
+        window.paint_quad(line);
+    });
+}
+
+fn paint_glyph(
+    glyph: &gpui_kit::ShapedGlyph,
+    font: FontId,
+    at: Point<Pixels>,
+    size: Pixels,
+    text: Rgb,
+    window: &mut Window,
+) {
+    // A glyph the font cannot draw is left out, as GPUI does.
+    let _ = if glyph.is_emoji {
+        window.paint_emoji(at, font, glyph.id, size)
+    } else {
+        window.paint_glyph(at, font, glyph.id, size, colour(text))
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LONGEST_TITLE, TITLE, window_title};
+
+    #[test]
+    fn a_title_is_one_line_with_an_end() {
+        assert_eq!(window_title("api › claude"), "api › claude");
+        assert_eq!(window_title(" two\nlines\x1b[31m\u{9b}"), "two lines[31m");
+        assert_eq!(window_title("\x07"), TITLE);
+        let long = window_title(&"ü".repeat(5000));
+        assert_eq!(long.chars().count(), LONGEST_TITLE);
+        assert!(long.ends_with('…'));
+    }
+}

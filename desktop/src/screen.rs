@@ -1,0 +1,293 @@
+//! What imkr's client shows its session on: instead of a terminal a grid,
+//! which the window paints. The client writes and waits on threads of its
+//! own; the window only ever takes the lock to read.
+
+use std::io::{self, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
+
+use futures::channel::mpsc::UnboundedSender;
+use imkr::embed::Surface;
+use imkr::embed::clipboard::{Osc52Scanner, copied};
+use imkr::embed::event::Event;
+use imkr::embed::grid::Parser;
+
+/// What the window hears from the client.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Told {
+    /// There is another picture. Not said again before the window looked.
+    Picture,
+    /// Text for the clipboard, copied in the session.
+    Copied(String),
+    /// The client ended; with a reason if the user did not want that.
+    Ended(Option<String>),
+}
+
+/// The size the window has, in cells and a cell's in the screen's pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Room {
+    pub cols: u16,
+    pub rows: u16,
+    pub cell: (u16, u16),
+}
+
+pub struct Screen {
+    grid: Mutex<Grid>,
+    room: Mutex<Room>,
+    /// Gone once the client gave the screen back: then nothing more is
+    /// typed, and a `next_event` that waits ends.
+    typed: Mutex<Option<Sender<Event>>>,
+    events: Mutex<Receiver<Event>>,
+    window: UnboundedSender<Told>,
+    /// The window was told of a picture it has not looked at.
+    told: AtomicBool,
+}
+
+struct Grid {
+    parser: Parser,
+    copies: Osc52Scanner,
+    /// When the picture shown last was complete.
+    drawn: Instant,
+}
+
+/// A lock whose holder panicked still holds a grid to paint.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Screen {
+    pub fn new(room: Room, window: UnboundedSender<Told>) -> Self {
+        let (typed, events) = channel();
+        Self {
+            grid: Mutex::new(Grid {
+                parser: Parser::new(room.rows, room.cols, 0),
+                copies: Osc52Scanner::default(),
+                drawn: Instant::now(),
+            }),
+            room: Mutex::new(room),
+            typed: Mutex::new(Some(typed)),
+            events: Mutex::new(events),
+            window,
+            told: AtomicBool::new(false),
+        }
+    }
+
+    /// Hands `event` to the session. Without one left it goes nowhere.
+    pub fn send(&self, event: Event) {
+        if let Some(typed) = &*lock(&self.typed) {
+            let _ = typed.send(event);
+        }
+    }
+
+    /// The window has `room` now. Whether that is news.
+    pub fn resize(&self, room: Room) -> bool {
+        if std::mem::replace(&mut *lock(&self.room), room) == room {
+            return false;
+        }
+        lock(&self.grid).parser.set_size(room.rows, room.cols);
+        self.send(Event::Resize(room.cols, room.rows));
+        true
+    }
+
+    /// Reads the picture as it is now, and when it was complete.
+    pub fn look<T>(&self, read: impl FnOnce(&Parser, Instant) -> T) -> T {
+        // Before the lock: a picture that comes after it is told again.
+        self.told.store(false, Ordering::Release);
+        let grid = lock(&self.grid);
+        read(&grid.parser, grid.drawn)
+    }
+
+    /// The client ended, for `reason` if the user did not want it.
+    pub fn ended(&self, reason: Option<String>) {
+        let _ = self.window.unbounded_send(Told::Ended(reason));
+    }
+
+    fn show(&self, written: &[u8]) {
+        let copies = {
+            let mut grid = lock(&self.grid);
+            grid.parser.process(written);
+            // What a terminal would answer. Nobody asks here, and it must
+            // not pile up.
+            drop(grid.parser.answers());
+            grid.drawn = Instant::now();
+            grid.copies.feed(written)
+        };
+        for text in copies.iter().filter_map(|copy| copied(copy)) {
+            if !text.is_empty() {
+                let _ = self.window.unbounded_send(Told::Copied(text));
+            }
+        }
+        if !self.told.swap(true, Ordering::AcqRel) {
+            let _ = self.window.unbounded_send(Told::Picture);
+        }
+    }
+}
+
+impl Surface for Screen {
+    fn open(&self) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn close(&self) {
+        *lock(&self.typed) = None;
+    }
+
+    fn output(&self) -> Box<dyn Write + '_> {
+        Box::new(Output {
+            screen: self,
+            written: Vec::new(),
+        })
+    }
+
+    fn size(&self) -> io::Result<(u16, u16)> {
+        let room = lock(&self.room);
+        Ok((room.cols, room.rows))
+    }
+
+    fn cell(&self) -> Option<(u16, u16)> {
+        Some(lock(&self.room).cell)
+    }
+
+    fn graphics(&self) -> bool {
+        false
+    }
+
+    fn next_event(&self) -> io::Result<Event> {
+        lock(&self.events).recv().map_err(io::Error::other)
+    }
+
+    fn can_ask(&self) -> bool {
+        false
+    }
+
+    fn ask(&self, _question: &str) -> io::Result<Option<String>> {
+        Ok(None)
+    }
+
+    /// Nothing opens yet: a click that leaves the window comes with a
+    /// question of its own, which is not there.
+    fn open_url(&self, _url: &str) {}
+}
+
+/// Gathers what the client writes until the picture is whole.
+struct Output<'a> {
+    screen: &'a Screen,
+    written: Vec<u8>,
+}
+
+impl Write for Output<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.written.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if !self.written.is_empty() {
+            self.screen.show(&self.written);
+            self.written.clear();
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Room, Screen, Told};
+    use futures::channel::mpsc::{UnboundedReceiver, unbounded};
+    use imkr::embed::Surface;
+    use imkr::embed::event::Event;
+    use std::io::Write;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    const ROOM: Room = Room {
+        cols: 20,
+        rows: 4,
+        cell: (9, 18),
+    };
+
+    fn screen() -> (Arc<Screen>, UnboundedReceiver<Told>) {
+        let (tell, told) = unbounded();
+        (Arc::new(Screen::new(ROOM, tell)), told)
+    }
+
+    fn written(screen: &Screen, bytes: &[u8]) {
+        let mut out = screen.output();
+        out.write_all(bytes).unwrap();
+        out.flush().unwrap();
+    }
+
+    /// A program that prints without end must not queue up a picture each.
+    #[test]
+    fn the_window_is_told_once_until_it_looks() {
+        let (screen, mut told) = screen();
+        let mut out = screen.output();
+        out.write_all(b"half a pic").unwrap();
+        assert!(told.try_recv().is_err(), "not whole yet");
+        out.write_all(b"ture").unwrap();
+        out.flush().unwrap();
+        written(&screen, b"\r\nmore");
+        assert_eq!(told.try_recv().unwrap(), Told::Picture);
+        assert!(told.try_recv().is_err(), "said twice");
+        let shown = screen.look(|grid, _| grid.contents());
+        assert_eq!(shown, "half a picture\nmore");
+        written(&screen, b"!");
+        assert_eq!(told.try_recv().unwrap(), Told::Picture);
+    }
+
+    #[test]
+    fn a_copy_reaches_the_window_and_a_request_to_read_gets_nothing() {
+        let (screen, mut told) = screen();
+        // Split as the client may split it.
+        written(&screen, b"\x1b]52;c;aGVs");
+        written(&screen, b"bG8=\x07");
+        assert_eq!(told.try_recv().unwrap(), Told::Picture);
+        assert_eq!(told.try_recv().unwrap(), Told::Copied("hello".into()));
+        written(
+            &screen,
+            b"\x1b]52;c;?\x07\x1b]52;c;\x07\x1b]10;?\x07\x1b[6n",
+        );
+        assert!(told.try_recv().is_err());
+        // Nor is anything typed back into the session.
+        let (read, answer) = std::sync::mpsc::channel();
+        let waiting = Arc::clone(&screen);
+        std::thread::spawn(move || read.send(waiting.next_event().is_err()));
+        assert!(answer.recv_timeout(Duration::from_millis(100)).is_err());
+        screen.close();
+        assert!(answer.recv_timeout(Duration::from_secs(10)).unwrap());
+    }
+
+    #[test]
+    fn a_new_size_is_sent_once() {
+        let (screen, _told) = screen();
+        assert!(!screen.resize(ROOM));
+        let wide = Room { cols: 30, ..ROOM };
+        assert!(screen.resize(wide));
+        assert!(!screen.resize(wide));
+        assert_eq!(screen.next_event().unwrap(), Event::Resize(30, 4));
+        assert_eq!(screen.size().unwrap(), (30, 4));
+        assert_eq!(screen.look(|grid, _| grid.size()), (4, 30));
+        // Other pixels, the same cells: imkr asks for them on a resize.
+        assert!(screen.resize(Room {
+            cell: (18, 36),
+            ..wide
+        }));
+        assert_eq!(screen.next_event().unwrap(), Event::Resize(30, 4));
+        assert_eq!(screen.cell(), Some((18, 36)));
+    }
+
+    /// A `next_event` that waits ends with the client, or its thread and
+    /// everything it holds would stay.
+    #[test]
+    fn closed_it_hears_nothing_more() {
+        let (screen, _told) = screen();
+        let waiting = Arc::clone(&screen);
+        let waits = std::thread::spawn(move || waiting.next_event().is_err());
+        screen.close();
+        assert!(waits.join().unwrap());
+        screen.send(Event::Resize(1, 1));
+        assert!(screen.next_event().is_err());
+    }
+}

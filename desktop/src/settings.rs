@@ -1,0 +1,131 @@
+//! `desktop.toml`, beside imkr's own config: how the window looks. An own
+//! file, since imkr's servers write theirs as a whole.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// As terminals count it, in points: 12 are 16 pixels.
+const FONT_SIZE: f32 = 12.;
+const SMALLEST: f32 = 5.;
+const LARGEST: f32 = 72.;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    /// `None`: the desktop's monospace font.
+    pub font: Option<String>,
+    pub font_size: f32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            font: None,
+            font_size: FONT_SIZE,
+        }
+    }
+}
+
+pub fn path() -> Option<PathBuf> {
+    Some(
+        imkr::embed::config_path()
+            .ok()?
+            .with_file_name("desktop.toml"),
+    )
+}
+
+/// The settings in the file at `path`, and what in it could not be used.
+/// None at all is no problem, and a problem with one leaves the others.
+pub fn load(path: &Path) -> (Settings, Vec<String>) {
+    match std::fs::read_to_string(path) {
+        Ok(text) => parse(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Settings::default(), Vec::new()),
+        Err(e) => (Settings::default(), vec![format!("cannot be read: {e}")]),
+    }
+}
+
+fn parse(text: &str) -> (Settings, Vec<String>) {
+    let mut settings = Settings::default();
+    let table: toml::Table = match toml::from_str(text) {
+        Ok(table) => table,
+        Err(e) => return (settings, vec![e.message().to_owned()]),
+    };
+    let mut problems = Vec::new();
+    for (key, value) in &table {
+        match key.as_str() {
+            "font" => match value.as_str().map(str::trim) {
+                Some(name) if !name.is_empty() => settings.font = Some(name.to_owned()),
+                _ => problems.push("font: the name of a font, in quotes".to_owned()),
+            },
+            "font_size" => match number(value) {
+                Some(size) if (SMALLEST..=LARGEST).contains(&size) => settings.font_size = size,
+                _ => problems.push(format!("font_size: a number from {SMALLEST} to {LARGEST}")),
+            },
+            other => problems.push(format!("{other}: there is no such setting")),
+        }
+    }
+    (settings, problems)
+}
+
+fn number(value: &toml::Value) -> Option<f32> {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss,
+        reason = "a font size, checked against its limits by the caller"
+    )]
+    match value {
+        toml::Value::Integer(n) => Some(*n as f32),
+        toml::Value::Float(n) => Some(*n as f32),
+        _ => None,
+    }
+}
+
+/// The desktop's monospace font. Omarchy keeps the user's choice there.
+pub fn monospace() -> Option<String> {
+    if cfg!(target_os = "macos") {
+        return Some("Menlo".to_owned());
+    }
+    let said = Command::new("fc-match")
+        .args(["--format", "%{family[0]}", "monospace"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let name = String::from_utf8(said.stdout).ok()?;
+    Some(name.trim().to_owned()).filter(|name| !name.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Settings, load, parse};
+    use std::path::Path;
+
+    #[test]
+    fn a_setting_that_cannot_be_used_leaves_the_others() {
+        let (settings, problems) = parse("font = \"Victor Mono\"\nfont_size = 14\n");
+        assert_eq!(settings.font.as_deref(), Some("Victor Mono"));
+        assert_eq!((settings.font_size, problems.len()), (14., 0));
+
+        let (settings, problems) = parse("font = 3\nfont_size = 11.5\ncolour = \"red\"");
+        assert_eq!((settings.font, settings.font_size), (None, 11.5));
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(problems.iter().any(|p| p.starts_with("font:")));
+        assert!(problems.iter().any(|p| p.starts_with("colour:")));
+    }
+
+    #[test]
+    fn a_broken_file_is_named_and_the_defaults_apply() {
+        for broken in ["font = ", "font_size = 0", "font_size = nan", "font = \"\""] {
+            let (settings, problems) = parse(broken);
+            assert_eq!(settings, Settings::default(), "{broken}");
+            assert_eq!(problems.len(), 1, "{broken}: {problems:?}");
+        }
+    }
+
+    #[test]
+    fn no_file_is_no_problem() {
+        let gone = Path::new("/nonexistent/desktop.toml");
+        assert_eq!(load(gone), (Settings::default(), Vec::new()));
+        let (_, problems) = load(Path::new("/"));
+        assert_eq!(problems.len(), 1, "a folder in its place");
+    }
+}

@@ -1,0 +1,40 @@
+[package]
+name = "imkr-desktop"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "imkr in a window of its own"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/bastianhenneberg/imkr"
+publish = false
+
+# A workspace of its own: what a window needs (hundreds of crates) stays out
+# of imkr's lock file, build and checks.
+[workspace]
+
+[dependencies]
+futures = { version = "0.3", default-features = false, features = ["std"] }
+# GPUI, Zed's toolkit, as published by gpui-kit. Pinned: a new version can
+# change what is drawn.
+gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-pre", "x11"] }
+imkr = { path = ".." }
+toml = "1"
+
+[dev-dependencies]
+gpui-kit = { version = "=1.2.0", default-features = false, features = ["test-support"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+missing_errors_doc = "allow"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+similar_names = "allow"

@@ -17,6 +17,8 @@
   overwriting a file, adding or deleting a notebook cell, trusting a repository together with the home
   folder, any whose question is broken in two rows in a narrow pane, and any at all while somebody had
   scrolled up in that pane.
+- `imkr-desktop` (#12303): imkr in a window of its own, without a terminal. An early version to build
+  yourself on Linux, see `desktop/README.md`; packages come later.
 - imkr is now a library with a thin program, and its client can show a session on something other than a
   terminal: the base for the desktop app (#12303). Nothing changes in use.
 - A server on another machine could send the terminal to a session whose name led out of imkr's folder:
