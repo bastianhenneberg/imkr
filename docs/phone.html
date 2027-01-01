@@ -785,7 +785,7 @@ normal; a phone that is off gets them for a day.</p>
 <p>The address the phone gets is a secret too (whoever has it can wake your phone): imkr never
 logs more than its host, and keeps it and the keys in the private <code>remote-devices.json</code>. It
 takes only HTTPS addresses — plain HTTP only to the machine itself or inside a VPN
-(100.64.0.0/10, Tailscale's range), for your own ntfy. The apps' API for it: <code>POST /api/push</code>
+(100.64.0.0/10, Tailscale's range), for your own ntfy, the same rule as for <a href="#push-to-the-phone"><code>[push]</code></a>. The apps' API for it: <code>POST /api/push</code>
 with <code>{"endpoint": "https://…", "p256dh": …, "auth": …, "on": [kinds]}</code>, or
 <code>{"endpoint": null}</code> to stop.</p>
 <p>The live connection is Server-Sent Events: <code>GET /api/events?on=blocked,failed</code> with the
@@ -966,6 +966,11 @@ on = [&quot;blocked&quot;, &quot;failed&quot;, &quot;account&quot;]            #
 quiet = 60     # nothing while you typed in that session in the last 60 seconds
 link = &quot;http://100.64.56.232:4657&quot;               # what a tap opens; else imkr remote's address
 </code></pre>
+<p>Both addresses take <code>https://</code>. Plain <code>http://</code> works only to the machine itself (<code>localhost</code>,
+<code>127.0.0.1</code>) or into your VPN (100.64.0.0/10), by its address: anywhere else, your home network
+included, everyone on the way could read what your agents ask. An older config with such an address
+stays as it is, but nothing is sent there; <code>imkr settings check</code> names the line, and so does a
+running session.</p>
 <p>A push names machine, session and agent (<code>workstation · php: claude needs you</code>), what the
 agent works on and, for a question or an error, the bottom of its screen. Each machine pushes
 for its own agents, so the setting belongs in every machine's config (<code>imkr hosts sync</code> takes it
@@ -998,7 +1003,8 @@ address it calls: <code>https://</code> uses the system's certificates, and the 
 in its config, never on its command line.</p>
 <p>A service on the machine itself (<code>127.0.0.1</code>) is the simplest: the recording travels over the
 paired connection, TLS or the VPN, and no further. One elsewhere is fine with <code>https://</code>; plain
-<code>http://</code> to another machine carries the sound readable to anyone on the way.</p>
+<code>http://</code> works only to this machine or an address in your VPN (100.64.0.0/10), not to a name or
+your home network, where anyone on the way could hear the recording and read the key.</p>
 <p><strong>Linux with an NVIDIA GPU, in Docker:</strong> <a href="https://speaches.ai/installation/">speaches</a>
 (formerly faster-whisper-server) with CUDA, on port 8000:</p>
 <pre><code class="language-bash">docker run \

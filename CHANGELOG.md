@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+- `imkr settings sync` no longer empties the other machine's config when the one here has a broken line
+  or cannot be read, nor the one here when the other is broken (#2067). Left out of the comparison,
+  such a file passed for one whose settings you had all taken out. Now the sync stops before anything
+  is written and names the file and the line. A config that is gone on one side comes back from the
+  other, as every other settings file does. If a config of yours lost settings in a sync, the old one
+  is in `.sync-backup/` next to it.
+- **Changed:** `[push] ntfy`, `[push] webhook` and `[transcribe] url` take plain `http://` only to the
+  machine itself (`localhost`, `127.0.0.1`) or an address in your VPN (100.64.0.0/10). To any other
+  address, one in your home network included, what your agents ask, your recordings and the API key
+  went out readable. Such an address stays in the config, but nothing is sent there: a running session
+  and `imkr settings check` name its line. Use `https://` or the machine's 100.x address.
+- `imkr spawn --host` and `imkr msg` say so when it is not known whether the bee started or the message
+  arrived (#2069): the other machine took too long or never stopped printing. A review bee's start used
+  to fail with "imkr there may be too old".
+- After you renamed a machine, its answers from the inbox were refused until the other side heard of
+  the new name (#2069). They now arrive, under the name known there. A machine still speaks only for
+  the user sitting at it.
+- A paired machine can no longer lock another one out by telling your machines its key under a second
+  id, or as its own (#2066): a key stays with the first machine known with it.
+
 ## 0.21.228 — 2026-12-31
 
 - `imkr conversation ADDRESS` (#12203): what an agent and its user said, what the agent did and what

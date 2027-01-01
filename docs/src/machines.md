@@ -166,13 +166,22 @@ machine that was off hears of the removal only when it is back: look once more t
 are checked before they are kept, and once more before a line of `authorized_keys` is written.
 A key that is known here changes only when that machine itself logs in with another one, or when you
 take it out and pair it again; no other machine can put a key of its own under its name.
+Nor can one give a key that is known here to a second machine, or take it for its own: the key stays
+with the first one known with it, also after that one is taken out. Only for a machine not heard of
+here yet can a paired machine be first, and give its key to an id it made up. That lets nobody in
+who does not hold the key, but the real one then goes by the wrong name here: take the unknown
+machine out with `imkr hosts rm` (taking out the real one alone leaves that line, and with it its
+key, in place) and pair the real one with a new key (on it, remove
+`~/.ssh/imkr-<machine id>` and its `.pub`, then `imkr hosts key`).
 Versions up to 0.21.227 did not: a paired machine could send a key with line breaks in it and so
 get a line without `restrict` and `command=`, a login of its own, which `hosts rm` did not take out.
 If a machine you do not trust was ever paired, look through `~/.ssh/authorized_keys` for lines you
 did not write; imkr's own all start with `restrict,pty,command=`.
 
 A paired machine speaks for the user sitting at it, for nobody else: `imkr msg --from "the user at …"`
-is let through only with that machine's own name. Still, it can type into your agents with `imkr send`,
+is let through only with that machine's own name. After you renamed the machine, until this one hears
+of it, the message comes under the name known here. It is not passed on to a third machine, which
+would take it for the word of the user here. Still, it can type into your agents with `imkr send`,
 and pass on the answers you give on a phone. Pair only machines you trust like this one.
 
 **Only its own lines.** imkr writes and removes only lines that end in `imkr:<machine id> NAME`.
@@ -249,8 +258,10 @@ this machine's setting (a file: the newer one). On the first sync, only missing 
 travel, in both directions. Existing differing values stay on their own machines and are listed
 as conflicts, even with `--yes`. Align them manually and sync again to establish a baseline.
 Until then, later runs still protect those differences; changes to existing keys do not propagate.
+A settings file on either side that cannot be read, or a config or account list that is not
+TOML, stops the sync before anything is written, with the file and the reason.
 Missing files are
-copied, the replaced file is kept in `.sync-backup/` next to the config, and running sessions
+copied, the config too, the replaced file is kept in `.sync-backup/` next to the config, and running sessions
 load the result. It lists what goes where and asks first (`--yes` does not); `imkr hosts sync`
 does it too, after the update, with the same confirmation. Without a terminal it leaves
 the settings as they were; use `imkr settings sync --yes` explicitly for unattended copying.
