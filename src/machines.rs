@@ -1683,6 +1683,11 @@ fn came_from() -> Option<IpAddr> {
     connection.split_whitespace().next()?.parse().ok()
 }
 
+/// Whether the login this runs in came from `address`.
+pub fn is_from(address: &str) -> bool {
+    came_from().is_some_and(|ip| address.parse() == Ok(ip))
+}
+
 /// For `imkr ls --json` asked with `HOSTS_ENV` by another machine: joins
 /// its register into this one's, notes the address it came from, and
 /// hands back this machine's name and id and the joined register on the
