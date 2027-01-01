@@ -130,6 +130,11 @@ fn eventually(what: &str, holds: impl Fn() -> bool) {
     }
 }
 
+/// How many files, connections among them, this process has open.
+fn open_files() -> usize {
+    std::fs::read_dir("/dev/fd").unwrap().count()
+}
+
 /// Attaches `window` in a thread, as a program with a window must.
 fn show(window: &Arc<Window>, last: bool) -> std::thread::JoinHandle<anyhow::Result<Ended>> {
     let surface: Arc<dyn Surface> = window.clone();
@@ -155,6 +160,7 @@ fn imkr(args: &[&str]) -> Output {
 fn shows_a_session() {
     set_own_exe(std::env::var_os(IMKR).unwrap().into());
 
+    let before = open_files();
     let first = Window::new();
     let client = show(&first, false);
     // Typed in one piece it would be on the screen before it ran.
@@ -183,6 +189,7 @@ fn shows_a_session() {
     eventually("the server sees nobody attached", || {
         !imkr(&["operator", "--here"]).status.success()
     });
+    eventually("the client hung up", || open_files() == before);
     // Until here one thread still waited for what the user does next.
     *first.doing.lock().unwrap() = None;
     eventually("the client's threads ended", || {

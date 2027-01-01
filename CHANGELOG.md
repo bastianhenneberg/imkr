@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- imkr is now a library with a thin program, and its client can show a session on something other than a
+  terminal: the base for the desktop app (#12303). Nothing changes in use.
+
 ## 0.21.228 — 2026-12-31
 
 - `imkr conversation ADDRESS` (#12203): what an agent and its user said, what the agent did and what
