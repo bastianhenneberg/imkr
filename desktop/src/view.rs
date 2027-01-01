@@ -35,6 +35,8 @@ const MARGIN: Pixels = px(8.);
 /// How often the theme is looked at.
 const THEME_EVERY: Duration = Duration::from_secs(1);
 const TITLE: &str = "imkr";
+/// How long the window is empty before it says what it waits for.
+const PATIENCE: Duration = Duration::from_secs(1);
 /// A program names the window as it likes; a title bar has an end.
 const LONGEST_TITLE: usize = 120;
 
@@ -71,6 +73,8 @@ pub struct View {
     over: Option<Message>,
     /// What went wrong beside the session, until it is clicked away.
     notice: Option<Message>,
+    /// The client has shown something.
+    begun: bool,
     times: Option<Rc<RefCell<Times>>>,
 }
 
@@ -164,6 +168,7 @@ impl View {
         };
         Self::listen(told, window, cx);
         Self::follow_theme(cx);
+        Self::say_it_waits(cx);
         let font = FontChoice::of(settings);
         Self::find_fonts(font.font.family.to_string(), cx);
         let times = Times::from_env().map(|times| Rc::new(RefCell::new(times)));
@@ -185,6 +190,7 @@ impl View {
             title: String::new(),
             over,
             notice,
+            begun: false,
             times,
         }
     }
@@ -230,6 +236,29 @@ impl View {
         .detach();
     }
 
+    /// Without a picture after a while, the window says so: ssh can take
+    /// long, or wait for an answer nobody sees it ask for.
+    fn say_it_waits(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PATIENCE).await;
+            let _ = this.update(cx, |this, cx| {
+                if !this.begun && this.over.is_none() {
+                    this.over = Some(Message {
+                        title: "Waiting for the session".to_owned(),
+                        lines: vec![
+                            "Nothing came from it yet. If it is on another machine, `ssh` to \
+                             that machine in a terminal shows what it waits for."
+                                .to_owned(),
+                        ],
+                        command: None,
+                    });
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     fn find_fonts(own: String, cx: &mut Context<Self>) {
         let system = Arc::clone(cx.text_system());
         let found = cx
@@ -268,6 +297,10 @@ impl View {
     fn hear(&mut self, news: Told, window: &mut Window, cx: &mut Context<Self>) {
         match news {
             Told::Picture => {
+                if !std::mem::replace(&mut self.begun, true) {
+                    // That it waits.
+                    self.over = None;
+                }
                 let title = self.screen.look(|grid, _| grid.title());
                 self.name(title.as_deref().unwrap_or_default(), window);
                 // `look` took the news as seen, so it must be painted.
@@ -276,10 +309,15 @@ impl View {
             Told::Copied(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             Told::Ended(None) => window.remove_window(),
             Told::Ended(Some(why)) => {
+                let title = if self.begun {
+                    "The session is not shown any more"
+                } else {
+                    "The session cannot be shown"
+                };
                 self.over = Some(Message {
-                    title: "The session is not shown any more".to_owned(),
+                    title: title.to_owned(),
                     lines: vec![
-                        plain::line(&why),
+                        plain::line(&uncoloured(&why)),
                         "If it still runs, it goes on. Close this window and start imkr-desktop \
                          again."
                             .to_owned(),
@@ -463,6 +501,17 @@ impl View {
                     })
             }))
     }
+}
+
+/// `said` without the sequences that colour it in a terminal.
+fn uncoloured(said: &str) -> String {
+    let mut parts = said.split("\x1b[");
+    let first = parts.next().unwrap_or_default().to_owned();
+    parts.fold(first, |text, part| {
+        // Numbers, and the letter that ends them.
+        let end = part.find(|c: char| ('@'..='~').contains(&c));
+        text + end.map_or("", |end| &part[end + 1..])
+    })
 }
 
 /// `said` as the window's title: in one line, without control characters.
@@ -850,7 +899,7 @@ fn paint_glyph(
 
 #[cfg(test)]
 mod tests {
-    use super::{LONGEST_TITLE, TITLE, View, window_title};
+    use super::{LONGEST_TITLE, PATIENCE, TITLE, View, uncoloured, window_title};
     use crate::FIRST_ROOM;
     use crate::screen::{Screen, Told};
     use crate::settings::Settings;
@@ -943,6 +992,48 @@ mod tests {
             _ => None,
         });
         assert_eq!(pasted.collect::<Vec<_>>(), ["short"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_window_says_that_it_waits_until_there_is_a_picture(cx: &mut TestAppContext) {
+        let (mut cx, window, _screen, tell) = opened(cx);
+        let clock = cx.executor();
+        let mut title = || {
+            cx.run_until_parked();
+            let over = window.update(&mut cx, |view, _, _| view.over()).unwrap();
+            over.map(|message| message.title)
+        };
+        assert_eq!(title(), None);
+        clock.advance_clock(PATIENCE);
+        assert_eq!(title().as_deref(), Some("Waiting for the session"));
+        tell.unbounded_send(Told::Picture).unwrap();
+        assert_eq!(title(), None);
+        // Why it is gone stays, whatever comes after it.
+        let gone = Told::Ended(Some("\u{1b}[1;31mrefused\u{1b}[0m by \u{1b}[Kssh".into()));
+        tell.unbounded_send(gone).unwrap();
+        tell.unbounded_send(Told::Picture).unwrap();
+        assert_eq!(
+            title().as_deref(),
+            Some("The session is not shown any more")
+        );
+        let over = window.update(&mut cx, |view, _, _| view.over()).unwrap();
+        assert_eq!(over.unwrap().lines[0], "refused by ssh");
+    }
+
+    #[gpui_kit::test]
+    fn a_session_never_shown_is_not_called_gone(cx: &mut TestAppContext) {
+        let (mut cx, window, screen, _tell) = opened(cx);
+        screen.ended(Some("refused".into()));
+        cx.run_until_parked();
+        let over = window.update(&mut cx, |view, _, _| view.over()).unwrap();
+        assert_eq!(over.unwrap().title, "The session cannot be shown");
+    }
+
+    #[test]
+    fn colours_leave_nothing_behind() {
+        assert_eq!(uncoloured("plain [31m"), "plain [31m");
+        assert_eq!(uncoloured("\x1b[31mno\x1b[0m way"), "no way");
+        assert_eq!(uncoloured("cut \x1b[31"), "cut ");
     }
 
     #[test]

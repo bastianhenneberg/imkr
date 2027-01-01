@@ -18,6 +18,11 @@ pub fn imkr() -> Option<PathBuf> {
     )
 }
 
+/// Where the command above puts it.
+pub fn usual() -> Option<PathBuf> {
+    Some(env::home_dir()?.join(".local/bin/imkr"))
+}
+
 /// Started from the desktop's menu, `PATH` may lack the folders imkr is
 /// installed in, so those come after it. Only whole paths count: one from
 /// the folder this was started in could be anybody's.

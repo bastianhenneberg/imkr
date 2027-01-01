@@ -17,6 +17,7 @@ mod times;
 mod view;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::thread;
@@ -127,8 +128,15 @@ fn run_client(screen: &Arc<Screen>, wanted: Wanted) {
     });
 }
 
+/// The `imkr` for servers here, if one was `found`. For a session elsewhere
+/// ssh is enough: should the client start one here after it, that fails by
+/// imkr's name, and never starts this program in its place.
+fn program(found: Option<PathBuf>, wanted: &Wanted) -> Option<PathBuf> {
+    found.or_else(|| wanted.remote.as_ref().and_then(|_| find::usual()))
+}
+
 fn client(wanted: Wanted) -> Start {
-    let Some(imkr) = find::imkr() else {
+    let Some(imkr) = program(find::imkr(), &wanted) else {
         return Err(Message {
             title: "imkr is not installed".to_owned(),
             lines: vec![
@@ -231,7 +239,7 @@ fn testdir(name: &str) -> std::path::PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{Asked, Options, asked, environment, wanted};
+    use super::{Asked, Options, asked, environment, program, wanted};
 
     fn read(args: &[&str]) -> Result<Asked, String> {
         asked(args.iter().map(|arg| (*arg).to_owned()))
@@ -289,6 +297,20 @@ mod tests {
         let remote = there.remote.unwrap();
         assert_eq!(remote.host, "server");
         assert_eq!(remote.session.as_deref(), Some("work"));
+    }
+
+    #[test]
+    fn only_sessions_here_need_an_imkr_here() {
+        let here = wanted(Options::default(), false);
+        let there = Options {
+            host: Some("server".into()),
+            ..Options::default()
+        };
+        let there = wanted(there, false);
+        assert_eq!(program(None, &here), None);
+        assert!(program(None, &there).unwrap().ends_with("imkr"));
+        let found = Some(std::path::PathBuf::from("/opt/imkr"));
+        assert_eq!(program(found.clone(), &there), found);
     }
 
     /// A name ends up in a path, a machine among ssh's arguments.

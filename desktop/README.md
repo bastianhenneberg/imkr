@@ -20,9 +20,10 @@ target/release/imkr-desktop
 | Option | |
 |---|---|
 | `-s NAME` | that session, started if it does not run. Without it the one used last |
-| `--host HOST` | a session on another machine, through ssh. Needs a key that asks for nothing |
+| `--host HOST` | a session on another machine, through ssh. Needs a key that asks for nothing, and no imkr here |
 
-`Ctrl+Shift+V` or `Shift+Insert` pastes, up to 16 MB. What you mark with the mouse is copied, as in a terminal.
+`Ctrl+Shift+V` or `Shift+Insert` pastes, up to 16 MB. What you mark with the mouse is copied, as in a
+terminal, and so can a program in a pane.
 
 ## Settings
 
@@ -38,7 +39,8 @@ Colours are those of the Omarchy theme imkr follows, or of the theme set in imkr
 ## Not there yet
 
 Input methods, opening links, pictures, a question asked before the session starts (which one, or
-ssh's for a password), more than one window.
+ssh's for a password), more than one window. With `notifications = "terminal"` nothing is shown, as
+there is no terminal to do it; `"system"` works.
 
 ## For developers
 
