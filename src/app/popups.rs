@@ -427,9 +427,9 @@ impl App {
         let cursor = view.cursor(inner);
         frame.render_widget(view, inner);
         if matches!(self.mode, Mode::Normal | Mode::Repeat(..))
-            && let Some(position) = cursor
+            && let Some(cursor) = cursor
         {
-            frame.set_cursor_position(position);
+            self.put_cursor(frame, cursor);
         }
     }
 }

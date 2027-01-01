@@ -16,7 +16,7 @@ use crate::locks::Recover;
 use crate::menu;
 use crate::pane::Pane;
 use crate::protocol;
-use crate::render::ScreenView;
+use crate::render::{Cursor, ScreenView};
 use crate::sidebar::{self, state_style};
 use crate::theme;
 
@@ -259,7 +259,10 @@ impl App {
         });
         let copy_cursor = self.copy.filter(|c| c.pane == id).and_then(|c| {
             let row = u16::try_from(self.to_view(id, c.pos.0)).ok()?;
-            Some(Position::new(inner.x + c.pos.1, inner.y + row))
+            Some(Cursor {
+                at: Position::new(inner.x + c.pos.1, inner.y + row),
+                hidden: false,
+            })
         });
         let parser = pane.screen();
         let view = ScreenView::new(parser.screen()).selection(selection);
@@ -268,9 +271,22 @@ impl App {
         if focused
             && !self.mode_hides_cursor()
             && (self.mode != Mode::Copy || copy_cursor.is_some())
-            && let Some(position) = cursor
+            // A popup's own is meant, also while its program hides it.
+            && (self.shown_popup().is_none() || copy_cursor.is_some())
+            && let Some(cursor) = cursor
         {
-            frame.set_cursor_position(position);
+            self.put_cursor(frame, cursor);
+        }
+    }
+
+    /// Input methods show what is being typed at the terminal's cursor, and
+    /// agents hide it and draw one of their own there: where it is hidden is
+    /// told too, after the frame.
+    pub(super) fn put_cursor(&self, frame: &mut Frame, cursor: Cursor) {
+        if cursor.hidden {
+            self.hidden_cursor.set(Some(cursor.at));
+        } else {
+            frame.set_cursor_position(cursor.at);
         }
     }
 

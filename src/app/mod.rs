@@ -1111,6 +1111,7 @@ impl Client {
         let sink = FrameSink {
             outbox: outbox.clone(),
             buf: Vec::new(),
+            moved: Vec::new(),
         };
         Terminal::with_options(
             CrosstermBackend::new(sink),
@@ -1164,6 +1165,9 @@ impl Connection {
 struct FrameSink {
     outbox: Outbox,
     buf: Vec<u8>,
+    /// The cursor's last move, until a cell is drawn: the terminal still has
+    /// it there.
+    moved: Vec<u8>,
 }
 
 impl Write for FrameSink {
@@ -1176,8 +1180,17 @@ impl Write for FrameSink {
         if self.buf.is_empty() {
             return Ok(());
         }
-        self.outbox
-            .push(&ServerMsg::Output(std::mem::take(&mut self.buf)))
+        let written = std::mem::take(&mut self.buf);
+        // Cells begin with a move and end with their colours.
+        if written.ends_with(b"H") {
+            if written == self.moved {
+                return Ok(());
+            }
+            self.moved.clone_from(&written);
+        } else if written.contains(&b'H') {
+            self.moved.clear();
+        }
+        self.outbox.push(&ServerMsg::Output(written))
     }
 }
 
@@ -1295,6 +1308,8 @@ pub struct App {
     /// can be answered there.
     inbox_keys: bool,
     inbox_leave: std::cell::RefCell<Option<approvals::ShownLeave>>,
+    /// Where the cursor is that a program hides, in the frame being drawn.
+    hidden_cursor: std::cell::Cell<Option<Position>>,
     /// Agents' state changes as (seconds since 1970, pane, new state), the
     /// newest last, for the recap. `Done` stands for finishing a turn.
     activity: std::collections::VecDeque<(u64, PaneId, AgentState)>,
@@ -2634,6 +2649,70 @@ mod tests {
         sent_to(&app, &mut far_end);
         app.render(false);
         assert!(sent_to(&app, &mut far_end).contains("QUJDRA=="));
+    }
+
+    /// An input method shows its text at the terminal's cursor, and agents
+    /// hide it: its place is told, and it never shows on the way there.
+    #[test]
+    fn a_hidden_cursor_is_where_the_program_has_it_and_stays_hidden() {
+        let (mut app, mut far_end) = with_images("hidden-cursor");
+        app.clients[0].caps.graphics = false;
+        let mut seen = crate::term::Parser::new(24, 80, 0);
+        // What is written for it, with what a terminal has after that.
+        let mut shows = |app: &mut App, program: &str| {
+            app.panes[&0].show(program.as_bytes());
+            app.render(true);
+            let messages = messages_to(&mut far_end);
+            for msg in &messages {
+                if let protocol::ServerMsg::Output(bytes) = msg {
+                    seen.process(bytes);
+                }
+            }
+            let (row, col) = seen.cursor_position();
+            (output(&messages), seen.hide_cursor(), (row, col))
+        };
+        let (_, hidden, _) = shows(&mut app, "\x1b[?25h");
+        assert!(!hidden);
+        let (sent, hidden, at) = shows(&mut app, "\x1b[3;5Hmore\x1b[?25l\x1b[3;5H");
+        assert!(hidden && !sent.contains("\x1b[?25h"), "{sent:?}");
+        // Hidden first, then moved.
+        let (before, after) = sent.rsplit_once("\x1b[?25l").unwrap();
+        assert!(before.contains("more"), "{sent:?}");
+        assert!(after.ends_with('H'), "{sent:?}");
+
+        // Nothing new, nothing said.
+        let (sent, _, still) = shows(&mut app, "");
+        assert!(!sent.contains('H'), "{sent:?}");
+        assert_eq!(still, at);
+        let (sent, hidden, moved) = shows(&mut app, "\x1b[2B\x1b[3C");
+        assert_eq!(moved, (at.0 + 2, at.1 + 3));
+        assert!(hidden && !sent.contains("\x1b[?25h"), "{sent:?}");
+        // Drawn elsewhere, which takes the cursor along.
+        let (_, hidden, back) = shows(&mut app, "\x1b7\x1b[9;9Hx\x1b8");
+        assert_eq!((hidden, back), (true, moved));
+        // A menu has the keys, whose text goes elsewhere.
+        app.mode = super::Mode::Help(0);
+        let (_, hidden, menu) = shows(&mut app, "");
+        assert!(hidden && menu != moved);
+        app.mode = super::Mode::Normal;
+
+        // The program of a popup hides its cursor: the one of the pane below
+        // must not show through.
+        let popup = stand_in("❯ ", &log_in("hidden-cursor-popup"));
+        app.panes.insert(1, popup);
+        let popup = super::Popup {
+            pane: 1,
+            title: String::new(),
+            over: None,
+        };
+        app.popups.insert("popup".to_owned(), popup);
+        app.popup = Some("popup".to_owned());
+        app.popup_shown = true;
+        app.panes[&1].show(b"\x1b[2;4H\x1b[?25l");
+        let (_, hidden, (row, col)) = shows(&mut app, "\x1b[?25h");
+        let rect = app.popup_rect();
+        assert!(hidden);
+        assert_eq!((row, col), (rect.y + 2, rect.x + 4));
     }
 
     /// A client that confirms what it was sent, as all do since `Caps::marks`.
