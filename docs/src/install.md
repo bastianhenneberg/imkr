@@ -49,7 +49,7 @@ own in imkr's repository) and checks the program and its installer against check
 imkr. Only then does it run the Wabe's own `install.sh`, which puts the program into
 `~/.local/bin`, starts the user service `wabe.service`, and puts the old version back if the new one
 does not answer. Nothing needs root, and it refuses to run with `sudo` in your home. A Wabe that is
-as new as that or newer and answers is left alone, and nothing is downloaded. So is one that pacman
+as new as that or newer, and whose running service is too, is left alone, and nothing is downloaded. So is one that pacman
 installed or that lies elsewhere: the line then says which it is.
 
 The Wabe takes imkr's reports only once you have allowed it, in a terminal. After a first install

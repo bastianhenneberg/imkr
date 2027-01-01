@@ -408,6 +408,15 @@ fn still_runs(start: &Report) -> bool {
 
 /// Connects and shakes hands before `deadline`.
 fn open(path: &std::path::Path, deadline: Instant) -> std::io::Result<Connection> {
+    greet(path, deadline).map(|(conn, _)| conn)
+}
+
+/// The same with the version the running service gives, if imkr can read it.
+/// The `wabe` on disk can be a newer one than the service still runs.
+fn greet(
+    path: &std::path::Path,
+    deadline: Instant,
+) -> std::io::Result<(Connection, Option<Version>)> {
     let stream = crate::platform::connect_until(path, deadline)?;
     let reader = BufReader::new(stream.try_clone()?);
     let mut conn = Connection {
@@ -422,7 +431,8 @@ fn open(path: &std::path::Path, deadline: Instant) -> std::io::Result<Connection
         warn_old_wabe();
         return Err(std::io::Error::other("no Wabe handshake"));
     }
-    Ok(conn)
+    let version = answer["daemon"].as_str().and_then(Version::parse);
+    Ok((conn, version))
 }
 
 /// A Wabe answered, but not with protocol 2: one before 0.8 refuses its

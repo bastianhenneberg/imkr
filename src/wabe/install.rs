@@ -92,8 +92,9 @@ fn install() -> Result<Outcome> {
         );
     }
     if let Installed::Fine(path, version) = installed()
-        && Version::parse(&pin.version).is_some_and(|pinned| version >= pinned)
-        && greets()
+        && let Some(pinned) = Version::parse(&pin.version)
+        && version >= pinned
+        && running().is_some_and(|running| running >= pinned)
     {
         return Ok(Outcome {
             usable: true,
@@ -132,9 +133,11 @@ fn install() -> Result<Outcome> {
     Ok(outcome(code, &answer, &pin.version, usable))
 }
 
-/// Whether a Wabe with imkr's protocol answers at the socket.
-fn greets() -> bool {
-    super::socket().is_some_and(|path| super::open(&path, Instant::now() + GREETS_WITHIN).is_ok())
+/// The version of the Wabe that answers at the socket with imkr's protocol:
+/// what runs, not what is installed.
+fn running() -> Option<Version> {
+    let (_, version) = super::greet(&super::socket()?, Instant::now() + GREETS_WITHIN).ok()?;
+    version
 }
 
 fn remove(dir: &Path) -> std::io::Result<()> {

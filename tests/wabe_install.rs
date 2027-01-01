@@ -978,6 +978,29 @@ mod install {
         assert_eq!(world.installs().len(), 1, "installed again");
     }
 
+    /// The program is the pinned one, but the service still runs an older
+    /// one that speaks protocol 2: `install.sh` restarts it (11).
+    #[test]
+    fn an_older_service_behind_the_pinned_program_is_not_called_answering() {
+        let world = World::new("oldservice");
+        world.believe_sums();
+        world.serve_bundle(11, &answer("0.15.0", "0.15.0", ""));
+        world.wabe_at(&world.home().join(".local/bin/wabe"), pinned());
+        let dir = world.run.join("wabe");
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = std::os::unix::net::UnixListener::bind(dir.join("wabe.sock")).unwrap();
+        std::thread::spawn(move || {
+            for stream in socket.incoming() {
+                let stream = stream.unwrap();
+                let mut hello = String::new();
+                let _ = BufReader::new(&stream).read_line(&mut hello);
+                let _ = (&stream).write_all(b"{\"wabe\":2,\"daemon\":\"0.9.0\"}\n");
+            }
+        });
+        let out = world.install_wabe();
+        assert_eq!(world.installs().len(), 1, "{}", said(&out));
+    }
+
     /// The comparison that guards the upload takes no pin it cannot read,
     /// whichever of the two sums is mistyped and how.
     #[test]
