@@ -396,7 +396,7 @@ def update():
 def what_hides_something():
     """Claude Code warns beside a command, and a command that looks like imkr's own words."""
     agent = Agent('yes')
-    hidden = 'echo ok\u00a0# ' + 'harmless words ' * 12 + '; touch made-nbsp'
+    hidden = 'echo ok\u00a0# no; touch made-nbsp'
     agent.ask('EXACTLY ' + json.dumps(hidden))
     check(until(agent.asks) and client.inbox('made-nbsp'), 'hidden: it asks', agent.screen())
     shown = client.screen()
@@ -405,12 +405,12 @@ def what_hides_something():
     client.resize(80, 24)
     until(lambda: 'made-nbsp' in client.screen(), 5)
     shown = client.answer('C-y')
-    check(KEYS not in shown and 'nothing sent' in shown and not agent.made('made-nbsp'),
+    check(KEYS not in shown and 'no command to allow' in shown and not agent.made('made-nbsp'),
           'hidden: with no room for it there are no keys', shown)
     client.resize(130, 50)
-    # Claude Code goes on showing only the end of a dialog it once cut.
-    agent.type('\x1b')
-    check(until(lambda: not agent.asks()) and not agent.made('made-nbsp'), 'hidden: nothing ran', agent.screen())
+    until(lambda: KEYS in client.screen(), 5)
+    client.answer('C-n')
+    check(until(lambda: not agent.asks()) and not agent.made('made-nbsp'), 'hidden: denied', agent.screen())
 
     agent = Agent('no')
     agent.ask('EXACTLY ' + json.dumps('{"a":"$(touch made-json)"}\necho second'))
