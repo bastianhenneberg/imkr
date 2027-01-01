@@ -28,7 +28,7 @@ Usage: cargo build && python3 tests/session_names.py [--binary PATH]
 Test shield (CLAUDE.md): own HOME/config/state/runtime, no IMKR_SOCKET,
 notifications off, fake notify-send in front, no DBus/display.
 """
-import argparse, json, os, pathlib, shutil, subprocess, sys, tempfile, time
+import argparse, json, os, pathlib, re, shutil, subprocess, sys, tempfile, time
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--binary", type=pathlib.Path,
@@ -107,12 +107,15 @@ def windows(session):
 
 
 def archive():
-    """name -> [ids] of the archive here."""
+    """name -> [ids] of the archive here. The id is known by its form (12 hex
+    digits): what stands after it on the line, now the agents, may change."""
     out = {}
     for line in imkr("archive", "ls").stdout.splitlines():
         parts = line.split()
+        ids = [p for p in parts if re.fullmatch("[0-9a-f]{12}", p)]
         if len(parts) >= 3:
-            out.setdefault(parts[1], []).append(parts[-1])
+            assert len(ids) == 1, f"no single id in {line!r}"
+            out.setdefault(parts[1], []).append(ids[0])
     return out
 
 
