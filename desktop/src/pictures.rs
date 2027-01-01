@@ -667,7 +667,8 @@ mod tests {
     /// it from being shown.
     #[test]
     fn a_picture_named_by_file_is_not_opened() {
-        let file = crate::testdir("picture-file").join("tty-graphics-protocol.png");
+        let dir = crate::testdir("picture-file");
+        let file = dir.join("tty-graphics-protocol.png");
         std::fs::write(&file, png(2, 2)).unwrap();
         for by in ["f", "t", "s", "x"] {
             let keys = format!("i=1,f=100,s=2,v=2,t={by}");

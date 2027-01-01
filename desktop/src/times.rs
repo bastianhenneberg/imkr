@@ -163,7 +163,8 @@ mod tests {
 
     #[test]
     fn a_line_holds_what_was_painted_and_how_long_a_key_took() {
-        let file = crate::testdir("times").join("times.txt");
+        let dir = crate::testdir("times");
+        let file = dir.join("times.txt");
         let mut times = Times::new(file.clone());
         times.about("a card, scale 2".to_owned());
         let before = Instant::now();

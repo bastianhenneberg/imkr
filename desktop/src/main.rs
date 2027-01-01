@@ -16,6 +16,8 @@ mod pictures;
 mod runs;
 mod screen;
 mod settings;
+#[cfg(test)]
+mod testdir;
 mod times;
 mod view;
 
@@ -30,6 +32,8 @@ use gpui_kit::{App, AppContext, TextRenderingMode, TitlebarOptions, WindowOption
 use imkr::embed::{Ended, Remote, Wanted};
 
 use screen::{Room, Screen};
+#[cfg(test)]
+use testdir::testdir;
 use view::{Message, Start, View};
 
 const USAGE: &str = "\
@@ -229,16 +233,6 @@ fn main() -> ExitCode {
     let start = client(wanted(options, test_world));
     gpui_kit::application().run(move |cx| open(start, cx));
     ExitCode::SUCCESS
-}
-
-/// An empty folder for the test `name`.
-#[cfg(test)]
-fn testdir(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir()
-        .join(format!("imkr-desktop-{}", std::process::id()))
-        .join(name);
-    std::fs::create_dir_all(&dir).expect("a folder for the test");
-    dir
 }
 
 #[cfg(test)]

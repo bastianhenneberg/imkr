@@ -78,6 +78,7 @@ The client is imkr's: `imkr::embed`.
 | `src/view/typing.rs`, `src/compose.rs` | keys and input methods, and text still being composed |
 | `src/keys.rs`, `src/mouse.rs`, `src/clipboard.rs` | what the user does, as a terminal would tell it |
 | `src/e2e.rs` | the window on a real server, in a world of its own |
+| `src/testdir.rs` | a test's folder, which goes with the test |
 
 ```bash
 (cd .. && cargo build)         # the tests run this imkr
