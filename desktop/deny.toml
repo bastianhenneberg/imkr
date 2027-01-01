@@ -1,0 +1,46 @@
+# cargo-deny for the window's own dependencies, as in ../deny.toml.
+# Run `cargo deny check` in this folder.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+confidence-threshold = 0.93
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+# Each by name: a licence that is fine for one crate is not for every other.
+exceptions = [
+    # MPL-2.0 covers the files of these crates only, and they are used as they
+    # are published. cbindgen runs while building for macOS and is in no
+    # program; dwrote is for Windows; option-ext finds the font folders.
+    { crate = "cbindgen", allow = ["MPL-2.0"] },
+    { crate = "dwrote", allow = ["MPL-2.0"] },
+    { crate = "option-ext", allow = ["MPL-2.0"] },
+    # Given to the public domain. Runs while building, for a hash's start value.
+    { crate = "tiny-keccak", allow = ["CC0-1.0"] },
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+# imkr itself, from the folder above.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

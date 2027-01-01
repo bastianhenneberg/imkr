@@ -708,6 +708,13 @@ fn a_hive_brings_in_no_host_that_cannot_be_one() {
     let said = String::from_utf8(restore.output().unwrap().stderr).unwrap();
     assert!(said.contains("is no host name"), "{said}");
     assert_eq!(ssh(), before);
+
+    let mut switch = world.command(env!("CARGO_BIN_EXE_imkr"));
+    let switched = switch.args(["hive", "switch", "team", "--yes"]).output();
+    let said = String::from_utf8(switched.unwrap().stdout).unwrap();
+    assert!(said.contains("no host name, left out"), "{said}");
+    assert!(ssh().len() > before.len());
+    assert!(!ssh().contains("evil"), "{}", ssh());
 }
 
 #[test]

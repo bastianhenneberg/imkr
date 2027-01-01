@@ -130,13 +130,36 @@ use anyhow::{Result, bail};
 use crate::client::Wanted;
 
 /// For programs that show imkr in a window of their own: they bring a
-/// `Surface` and `attach` runs imkr's client on it.
+/// `Surface` and `attach` runs imkr's client on it. What the client writes
+/// there is read with `grid`, the terminal imkr has for its panes.
 pub mod embed {
     pub use crate::client::{Ended, Remote, Wanted, attach};
-    pub use crate::protocol::set_own_exe;
+    pub use crate::protocol::{set_own_exe, test_socket, valid_host_name, valid_session_name};
     pub use crate::surface::Surface;
     /// The events a `Surface` hands on, in the version imkr sends them in.
     pub use crossterm::event;
+
+    /// The screen: the cells `grid::Parser` makes of what was written, and
+    /// the colours of the terminal around them.
+    pub mod grid {
+        pub use crate::term::{Cell, Color, Parser};
+        pub use crate::theme::{FollowedColours, Rgb, TerminalColours};
+    }
+
+    /// Copies among what was written, `Osc52Scanner` finds them and
+    /// `copied` reads one.
+    pub mod clipboard {
+        pub use crate::clipboard::{Osc52Scanner, copied};
+    }
+
+    /// Text from elsewhere made safe to show: an error, a title.
+    pub mod plain {
+        pub use crate::plain::line;
+    }
+
+    /// Where imkr's config is: a program built on imkr keeps its own file
+    /// beside it.
+    pub use crate::config::path as config_path;
 }
 
 const USAGE: &str = "\

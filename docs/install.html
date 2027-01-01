@@ -310,6 +310,10 @@ running, the attached clients just redraw. Only the server is updated: a client 
 restarts itself as the new binary within a few seconds, at the same place, the session on another
 machine included (clients from before 0.7 keep their old code until they attach again). A server
 that cannot hand over goes on as it is, and <code>imkr update</code> says why and ends with status 1.</p>
+<h2 id="a-window-without-a-terminal">A window without a terminal</h2>
+<p><code>imkr-desktop</code> shows the same sessions in a window of its own. It is an early version that you
+build yourself on Linux, beside an installed imkr: see
+<a href="https://github.com/bastianhenneberg/imkr/blob/main/desktop/README.md">desktop/README.md</a>.</p>
 <h2 id="build">Build</h2>
 <pre><code class="language-bash">cargo build --release
 cargo install --path . --locked   # put this checkout on PATH as `imkr`

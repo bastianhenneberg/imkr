@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `imkr-desktop` (#12303): imkr in a window of its own, without a terminal. An early version to build
+  yourself on Linux, see `desktop/README.md`; packages come later.
+- Switching to a hive leaves out a machine whose name can be none, as bringing one back already does
+  (#2085).
+
 ## 0.21.229 — 2027-01-01
 
 - **Before you update:** imkr on your machines first, the phone app after it (#12302). The update **to**

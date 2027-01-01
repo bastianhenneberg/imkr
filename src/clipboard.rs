@@ -163,7 +163,8 @@ impl Osc52Scanner {
                     });
                 if let Some((j, len)) = end {
                     current.extend_from_slice(&rest[..j]);
-                    let mut sequence = self.current.take().expect("inside one");
+                    let mut sequence = std::mem::take(current);
+                    self.current = None;
                     // `base64` breaks its lines. Terminals skip that.
                     sequence.retain(|b| !matches!(b, b'\r' | b'\n'));
                     if len > 0 && keep(&sequence) {
@@ -215,6 +216,15 @@ impl Osc52Scanner {
     pub fn shorten(&mut self, most: usize) {
         self.current.take_if(|current| current.len() > most);
     }
+}
+
+/// The text a sequence of `Osc52Scanner` puts on the clipboard; `None` when
+/// it holds none.
+pub fn copied(sequence: &[u8]) -> Option<String> {
+    let body = sequence.strip_prefix(START)?.strip_suffix(b"\x07")?;
+    let at = body.iter().position(|&b| b == b';')?;
+    let text = unbase64(std::str::from_utf8(&body[at + 1..]).ok()?)?;
+    String::from_utf8(text).ok()
 }
 
 /// Whether a sequence sets the clipboard, and does nothing else: the names
@@ -334,6 +344,23 @@ mod tests {
         assert!(got.is_empty(), "{got:?}");
         let got = scanner.feed(b"\x1b]52;?\x07");
         assert!(got.is_empty(), "{got:?}");
+    }
+
+    #[test]
+    fn a_copy_is_the_text_it_was() {
+        for text in ["hi", "two\nlines", "grün 🐝", ""] {
+            assert_eq!(copied(&osc52(text)).as_deref(), Some(text));
+        }
+        // No text, not base64, not ended, not a copy at all.
+        for other in [
+            &b"\x1b]52;c;/w==\x07"[..],
+            b"\x1b]52;c;a$b\x07",
+            b"\x1b]52;c;aGk=",
+            b"\x1b]52;aGk=\x07",
+            b"\x1b]0;aGk=\x07",
+        ] {
+            assert_eq!(copied(other), None, "{other:?}");
+        }
     }
 
     #[test]
