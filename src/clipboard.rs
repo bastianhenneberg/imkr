@@ -117,6 +117,10 @@ fn run_for(argv: &[&str]) -> Option<Vec<u8>> {
 /// program through imkr, which would swallow them otherwise. That is what
 /// copying in an imkr on another machine, reached by ssh in a pane, or in
 /// nvim relies on. Sequences may span reads.
+///
+/// They go to the user's terminal past every other filter, so nothing but
+/// what copies text may be in one: an escape in it is a command there, e.g.
+/// one that opens a file (#2075).
 #[derive(Default)]
 pub struct Osc52Scanner {
     /// The sequence being read, `ESC ] 52 ;` included.
@@ -141,16 +145,21 @@ impl Osc52Scanner {
         while i < data.len() {
             if let Some(current) = &mut self.current {
                 let rest = &data[i..];
-                // Ended by BEL or by ST, `ESC \`.
-                let end = rest.iter().enumerate().find_map(|(j, &b)| match b {
-                    0x07 => Some((j, 1)),
-                    0x1b if rest.get(j + 1) == Some(&b'\\') => Some((j, 2)),
-                    _ => None,
-                });
+                // Ended by BEL or by ST, `ESC \`. Any other escape breaks it
+                // off and may start the next one.
+                let end = rest
+                    .iter()
+                    .enumerate()
+                    .find_map(|(j, &b)| match (b, rest.get(j + 1)) {
+                        (0x07, _) => Some((j, 1)),
+                        (0x1b, Some(b'\\')) => Some((j, 2)),
+                        (0x1b, Some(_)) => Some((j, 0)),
+                        _ => None,
+                    });
                 if let Some((j, len)) = end {
                     current.extend_from_slice(&rest[..j]);
                     let mut sequence = self.current.take().expect("inside one");
-                    if keep(&sequence) {
+                    if len > 0 && keep(&sequence) {
                         sequence.push(0x07);
                         found.push(sequence);
                     }
@@ -189,14 +198,18 @@ impl Osc52Scanner {
     }
 }
 
-/// Whether a sequence sets the clipboard, rather than asking for it.
+/// Whether a sequence sets the clipboard, and does nothing else: the names
+/// of the selections to set, `;` and base64. `?` would ask for it.
 fn keep(sequence: &[u8]) -> bool {
     let body = &sequence[START.len()..];
-    let data = body
-        .iter()
-        .position(|&b| b == b';')
-        .map_or(body, |at| &body[at + 1..]);
-    data != b"?"
+    let Some(at) = body.iter().position(|&b| b == b';') else {
+        return false;
+    };
+    let (selections, data) = (&body[..at], &body[at + 1..]);
+    selections.iter().all(|b| b"cpqs01234567".contains(b))
+        && data
+            .iter()
+            .all(|&b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -229,6 +242,61 @@ mod tests {
             scanner.feed(b"\\ rest"),
             vec![b"\x1b]52;c;d2VsdA==\x07".to_vec()]
         );
+    }
+
+    /// It goes to the user's terminal as it is, past every other filter: an
+    /// escape in it is a command there, as one that opens a file (#2075).
+    #[test]
+    fn nothing_but_clipboard_data_is_passed_on() {
+        let image = "\x1b_Ga=T,t=t,f=100,i=7,q=2;L2V0Yy9wYXNzd2Q=";
+        for body in [
+            &format!("c;{image}\x1b]0;"),
+            &format!("c;{image}\x1b\\"),
+            &format!("c;QUJD{image}"),
+            &format!("{image};QUJD"),
+            "c;\x1b]52;c;?",
+            "\x1b[2J;QUJD",
+            "c;QUJD\x1b[2J",
+            "c;QUJD\n",
+            "c;QUJD\u{9b}2J",
+            "c;QU?D",
+            "?;QUJD",
+            "x;QUJD",
+            "QUJD",
+        ] {
+            for end in ["\x07", "\x1b\\"] {
+                let sequence = format!("\x1b]52;{body}{end}");
+                let none = Vec::<Vec<u8>>::new();
+                assert_eq!(
+                    Osc52Scanner::default().feed(sequence.as_bytes()),
+                    none,
+                    "{sequence:?}"
+                );
+                // The same read byte by byte.
+                let mut scanner = Osc52Scanner::default();
+                let slowly = sequence.bytes().flat_map(|b| scanner.feed(&[b]));
+                assert_eq!(slowly.collect::<Vec<_>>(), none, "{sequence:?}");
+            }
+        }
+    }
+
+    /// One that is broken off takes the next with it no longer than that.
+    #[test]
+    fn a_copy_after_a_broken_one_gets_through() {
+        let whole = b"\x1b]52;c;QUJD\x07".to_vec();
+        for before in ["\x1b]52;c;QQ==", "\x1b]52;c;\x1b[2J", "\x1b]52;?\x07"] {
+            let sent = [before.as_bytes(), &whole].concat();
+            assert_eq!(
+                Osc52Scanner::default().feed(&sent),
+                [whole.clone()],
+                "{before:?}"
+            );
+        }
+        // Every selection there is, several at once, none, and no text.
+        for copy in ["cpqs01234567;QUJD+/==", ";QUJD", "c;"] {
+            let copy = format!("\x1b]52;{copy}\x07").into_bytes();
+            assert_eq!(Osc52Scanner::default().feed(&copy), [copy]);
+        }
     }
 
     #[test]
