@@ -311,6 +311,8 @@ pub fn asks_for_rights(screen: &crate::term::Parser) -> Option<&'static str> {
     let (_, cols) = screen.size();
     let last = last_row(screen);
     let text = screen.contents_between(last.saturating_sub(20), 0, last, cols);
+    // In a narrow pane the program breaks its question in two rows.
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let has = |phrases: &[&str]| phrases.iter().any(|p| text.contains(p));
     if has(&[
         "Is this a project you created or one you trust",
@@ -725,6 +727,13 @@ mod tests {
             at("Bash command\n rm -rf build\n Do you want to proceed?\n ❯ 1. Yes\n   2. No"),
             Some("permission")
         );
+        // As Claude Code breaks it in 24 columns.
+        for broken in [
+            " touch made-by-helper\n\n Do you want to\n proceed?\n ❯ 1. Yes\n   2. No",
+            " Do you want to make\n this edit to main.rs?\n ❯ 1. Yes\n   2. No",
+        ] {
+            assert_eq!(at(broken), Some("permission"), "{broken}");
+        }
         assert_eq!(
             at(include_str!("fixtures/codex-0.163.0/mcp-approval.txt")),
             Some("permission")
