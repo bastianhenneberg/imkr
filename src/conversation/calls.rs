@@ -46,11 +46,11 @@ pub fn first_line(text: &str) -> String {
     line.chars().take(TITLE).collect()
 }
 
-/// The first line of `text` as a title: that it goes on is seen.
+/// The first line of `text` as a title: that it goes on is seen, in the
+/// line or below it.
 fn title_of(text: &str) -> String {
     let mut title = first_line(text);
-    let line = text.trim().lines().next().unwrap_or_default();
-    if title.len() < line.len() {
+    if title.len() < text.trim().len() {
         title.push('…');
     }
     title

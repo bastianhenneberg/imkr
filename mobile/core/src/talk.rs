@@ -610,15 +610,17 @@ fn count(n: usize) -> u32 {
 /// Whether `c` hides or turns the order of a line around (imkr's
 /// `plain::is_unseen`). Not the joiner that emoji are made with.
 fn is_unseen(c: char) -> bool {
-    matches!(c, '\u{ad}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{feff}'
+    matches!(c, '\u{ad}' | '\u{34f}' | '\u{200b}' | '\u{200c}' | '\u{200e}' | '\u{200f}' | '\u{feff}'
         | '\u{61c}' | '\u{180e}' | '\u{115f}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{ffa0}'
-        | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{e0000}'..='\u{e01ef}')
+        | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
+        | '\u{17b4}' | '\u{17b5}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e01ef}')
 }
 
 /// Words to read: line breaks and tabs stay, what steers or hides goes.
 pub(crate) fn prose(text: &str) -> String {
     text.chars()
-        .filter(|c| matches!(c, '\n' | '\t') || !(c.is_control() || is_unseen(*c)))
+        // Between the letters of some languages there is one that belongs.
+        .filter(|c| matches!(c, '\n' | '\t' | '\u{200c}') || !(c.is_control() || is_unseen(*c)))
         .collect()
 }
 

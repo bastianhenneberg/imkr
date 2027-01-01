@@ -161,7 +161,7 @@ fn a_call_runs_until_its_result_is_there() {
     let call = running.calls()[0];
     assert_eq!(
         (call.title.as_str(), call.input.as_str()),
-        ("ls", "ls\npwd")
+        ("ls…", "ls\npwd")
     );
     assert_eq!((call.state, call.ended), (CallState::Running, None));
 
@@ -589,7 +589,7 @@ fn a_codex_call_gives_way_to_the_commands_it_ran() {
         "input": "run(\"ls\")\nrun(\"pwd\")"});
     t.row("response_item", &call);
     let running = t.read();
-    assert_eq!(running.calls()[0].title, "run(\"ls\")");
+    assert_eq!(running.calls()[0].title, "run(\"ls\")…");
     assert_eq!(running.calls()[0].state, CallState::Running);
 
     t.item(
