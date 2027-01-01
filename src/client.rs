@@ -1004,6 +1004,7 @@ pub fn run(wanted: Wanted) -> Result<()> {
 
 /// Attaches to a running server, here or on another machine, and shows its
 /// session on `surface` until the client ends. Blocks that long.
+/// An error can quote ssh or the other machine: clean it before it is shown.
 pub fn attach(surface: Arc<dyn Surface>, wanted: Wanted) -> Result<Ended> {
     let Wanted {
         mut remote,
