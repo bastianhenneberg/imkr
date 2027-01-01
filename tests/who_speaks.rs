@@ -60,7 +60,7 @@ impl World {
         let outbox = dir.join("outbox").display().to_string();
         let ssh = format!(
             "if [ \"$1\" = -G ]; then for host; do :; done\n\
-             case \"$host\" in *\";\"*) exit 255;; carol) ;; *) host=far;; esac; echo \"hostname $host\"; exit 0; fi\n\
+             case \"$host\" in *\";\"*) exit 255;; carol|bob) ;; *) host=far;; esac; echo \"hostname $host\"; exit 0; fi\n\
              case \" $* \" in *\" bob \"*) exit 255;; esac\nfor asked; do :; done\n\
              echo \"$*\" >> {ls}.asked\n\
              case \"$asked\" in\n\
@@ -1025,6 +1025,16 @@ fn a_paired_machine_does_not_move_another_one() {
     assert!(!hosts().contains("zoe"), "{}", hosts());
     // As imkr itself asks.
     assert!(known("bob") && hosts().contains("bob"), "{}", hosts());
+    // Not by a name that stands for another one in the ssh config here.
+    for (session, ids, its) in [("as-far", None, false), ("is-far", Some(BOB), true)] {
+        let world = World::with(session, &[], |dir| {
+            let entries = serde_json::json!([{ "name": "prod", "id": BOB, "at": 1 }]);
+            let ids: Vec<_> = ids.iter().map(|id| ("prod", *id)).collect();
+            known_here(dir, &entries, &ids);
+        });
+        let out = world.gated(BOB, &["hosts", "add", "prod"]);
+        assert_eq!(out.status.success(), its, "{session}: {out:?}");
+    }
 }
 
 /// This machine fetches the hives and the archive of the others by itself.

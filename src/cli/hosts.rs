@@ -59,7 +59,7 @@ pub fn hosts(args: &[String]) -> Result<()> {
             }
             // This machine would ask that one again and again, with its own
             // login.
-            if gated.is_some_and(|id| !crate::machines::is_called(&id, name)) {
+            if gated.is_some_and(|id| !crate::machines::is_its_own(name, &id)) {
                 bail!("a paired machine makes only itself known here, not {name}");
             }
             crate::machines::register_add(name, &route)?;

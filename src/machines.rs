@@ -901,9 +901,13 @@ pub fn user_name(id: &str) -> Result<String> {
     Ok(name.to_owned())
 }
 
-/// Whether the machine `id` calls itself `name`, in any spelling.
-pub fn is_called(id: &str, name: &str) -> bool {
+/// Whether the machine `id` may make itself known here as `name`: what it
+/// calls itself, in any spelling. It picks that name itself, so not one that
+/// stands for some machine in the user's ssh config, unless that is it.
+pub fn is_its_own(name: &str, id: &str) -> bool {
+    let is_it = |known: &HostId| !id.is_empty() && known.id == id;
     name_in(&register(), id).is_ok_and(|own| folded(own) == folded(name))
+        && (host_ids().get(name).is_some_and(is_it) || !ssh_knows(name))
 }
 
 /// What the machine `id` calls itself, by `entries`.
