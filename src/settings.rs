@@ -205,7 +205,8 @@ pub fn allowed(path: &str) -> bool {
 /// What to copy between here (`local`) and another machine (`remote`),
 /// given their state after the last sync (`base`, `None` before the
 /// first). Also returns unresolved config keys and files both changed
-/// to the same age, left alone.
+/// to the same age, left alone. A file with nothing in it counts as missing:
+/// imkr writes none, and it would empty the other machine's too (#2093).
 pub fn plan(local: &[Item], remote: &[Item], base: Option<&[Item]>) -> (Vec<Step>, Vec<String>) {
     let find = |items: &[Item], path: &str| items.iter().find(|i| i.path == path).cloned();
     let mut paths: Vec<&str> = local
@@ -218,7 +219,11 @@ pub fn plan(local: &[Item], remote: &[Item], base: Option<&[Item]>) -> (Vec<Step
     let mut steps = Vec::new();
     let mut undecided = Vec::new();
     for path in paths {
-        let (here, there) = (find(local, path), find(remote, path));
+        let filled = |item: &Item| !item.text.trim().is_empty();
+        let (here, there) = (
+            find(local, path).filter(filled),
+            find(remote, path).filter(filled),
+        );
         let was = base.and_then(|b| find(b, path));
         if path == CONFIG {
             let (config, conflicts) =
@@ -926,6 +931,27 @@ mod tests {
             assert!(undecided.is_empty(), "{undecided:?}");
             assert_eq!(paths(&steps), [(CONFIG, way)]);
             assert_eq!(steps[0].text.as_deref(), Some("theme = \"dark\"\n"));
+        }
+    }
+
+    #[test]
+    fn an_empty_file_empties_no_other_one() {
+        for path in [LAYOUTS, "templates/a.toml", "plugins/b.toml"] {
+            let full = [item(path, 1, "{\"a\": 1}\n")];
+            for nothing in ["", "\n"] {
+                let empty = [item(path, 9, nothing)];
+                for base in [None, Some(&full[..])] {
+                    let (steps, _) = plan(&full, &empty, base);
+                    assert_eq!(paths(&steps), [(path, Way::Push)], "{base:?}");
+                    let (steps, _) = plan(&empty, &full, base);
+                    assert_eq!(paths(&steps), [(path, Way::Pull)], "{base:?}");
+                }
+                assert_eq!(plan(&empty, &empty, Some(&full)), (vec![], vec![]));
+            }
+            // The last layout taken out by imkr leaves a file that says so.
+            let none = [item(path, 9, "{}\n")];
+            let (steps, _) = plan(&none, &full, Some(&full));
+            assert_eq!(paths(&steps), [(path, Way::Push)]);
         }
     }
 

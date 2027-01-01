@@ -90,7 +90,8 @@
   is in `.sync-backup/` next to it.
 - `imkr settings sync` takes a config with nothing in it for a missing one (#2093): it gets the settings of
   the other machine back instead of taking them out there. The same goes for one in which a setting was
-  saved since: it says only what was set, not every default, and its first line says why.
+  saved since: it says only what was set, not every default, and its first line says why. An empty
+  `layouts.json`, template or plugin file counts as missing too.
 - imkr writes its config, templates and saved layouts whole (#2093): a crash or a full disk in the middle
   of it left an empty or half a file. A config that is a link into your dotfiles stays one.
 - **Changed:** `[push] ntfy`, `[push] webhook` and `[transcribe] url` take plain `http://` only to the
