@@ -33,6 +33,8 @@ and the same as `switch`, where the user
   image    presses Ctrl+V when asked about a session on `third`, with a clipboard that takes long
            to say whether it holds an image
   updated  goes on while imkr is replaced on disk, as by `imkr upgrade`: the client restarts itself
+  on_way   is sent to `third`, which takes long to reach, and imkr is replaced meanwhile: a client that
+           restarts itself on the way would not ask
 
 In all of them, no key meant for `box` may reach the agent, and the session here is not even shown
 until the user, asked about it, has pressed Esc. They hold it down: it reaches nobody either, and a
@@ -71,13 +73,16 @@ os.kill(os.getppid(), signal.SIGKILL)
 # `imkr proxy` on a machine that is not the user's any more. Everything else fails there. Its
 # address decides what it is: `third` runs the real imkr of this world.
 SSH = r'''#!/usr/bin/python3
-import json, os, struct, sys
+import json, os, struct, sys, time
 case, home = os.environ['CASE'], os.environ['HOME']
 words = ' '.join(sys.argv)
 if '-G' in sys.argv:
     # Not known to ssh: what imkr noted for it counts.
     print('hostname', sys.argv[-1], '\nuser test'); sys.exit(0)
 if '192.0.2.3' in sys.argv:
+    if case == 'on_way' and 'proxy' in words:
+        open(home + '/going', 'w').close()
+        time.sleep(7)  # it looks every 3 seconds whether it was replaced
     if case == 'hung_up' and 'proxy' in words and not os.path.exists(home + '/once'):
         open(home + '/once', 'w').close()
         os.close(0); os.write(1, b'\x06'); sys.exit(255)
@@ -123,7 +128,7 @@ if case in ('moved', 'broken'):
 if case == 'broken': sys.exit(0)
 send(*{'twice': (5, b'alpha:brief'), 'gone': (5, b'alpha:brief'), 'moved': (5, b'work#0'), 'stays': (5, b'other#0'),
        'hung_up': (5, b'third:work#0'),
-       'image': (5, b'third:work#0'), 'exited': (3, b'')}.get(case, (5, b'alpha:work#0')))
+       'image': (5, b'third:work#0'), 'on_way': (5, b'third:work#0'), 'exited': (3, b'')}.get(case, (5, b'alpha:work#0')))
 while True: read()
 '''
 
@@ -144,7 +149,7 @@ def until(what, check, within=20):
 class World:
     def __init__(self, root, case, binary):
         self.root, self.binary, self.case = root, binary, case
-        if case == "updated":  # one of its own, as it is replaced
+        if case in ("updated", "on_way"):  # one of its own, as it is replaced
             self.binary = f"{binary}-{root.name}"
             shutil.copy(binary, self.binary)
         for d in ["home", "config/imkr", "state", "run", "bin", "work"]:
@@ -231,7 +236,7 @@ class World:
             os.waitpid(self.client, 0)
         for sock in (self.root / "run/imkr").glob("*.sock"):
             self.imkr("-s", sock.stem, "kill-server")
-        if self.case == "updated":
+        if self.case in ("updated", "on_way"):
             os.remove(self.binary)
 
 
@@ -306,6 +311,9 @@ def run(case, binary):
             world.types(b"\x1b")
             time.sleep(0.2)
             world.types(b"\x16")
+        if case == "on_way":
+            until("the way to third", (root / "home/going").exists)
+            world.replace()
         if case == "updated":
             until("the question", asked)
             world.replace()
@@ -360,7 +368,7 @@ def main():
     parser.add_argument("--binary", default=str(REPO / "target/debug/imkr"))
     parser.add_argument("cases", nargs="*", default=["switch", "exited", "moved", "broken", "twice", "gone", "refused", "named", "hung_up",
                                                       "held", "early", "behind", "burst", "paste", "split", "image",
-                                                      "updated", "stays", "odd"])
+                                                      "updated", "on_way", "stays", "odd"])
     args = parser.parse_args()
     with concurrent.futures.ThreadPoolExecutor() as pool:
         runs = {case: pool.submit(run, case, str(Path(args.binary).resolve())) for case in args.cases}
