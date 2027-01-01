@@ -114,4 +114,12 @@ mod tests {
         let rows = card(&asks, None, 80);
         assert!(rows[1].contains("touch x"), "{rows:#?}");
     }
+
+    #[test]
+    fn a_blank_that_parts_no_words_is_written_out() {
+        for c in ['\u{a0}', '\u{2002}', '\u{202f}', '\u{3000}'] {
+            let asks = bash(&json!({ "command": format!("echo ok{c}# no; touch x") }));
+            assert!(!card(&asks, None, 80)[1].contains(c), "{c:?}");
+        }
+    }
 }

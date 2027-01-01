@@ -64,10 +64,12 @@ pub fn visible(text: &str) -> String {
     shown
 }
 
-/// Characters without a look of their own that hide text or turn its order
-/// around. Not the joiner that emoji are made with.
+/// Characters without a look of their own that hide text, turn its order
+/// around, or look like a space and are none to a shell. Not the joiner that
+/// emoji are made with.
 fn is_unseen(c: char) -> bool {
-    matches!(c, '\u{ad}' | '\u{34f}' | '\u{200b}' | '\u{200c}' | '\u{200e}' | '\u{200f}' | '\u{feff}'
+    matches!(c, '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}' |
+        '\u{ad}' | '\u{34f}' | '\u{200b}' | '\u{200c}' | '\u{200e}' | '\u{200f}' | '\u{feff}'
         | '\u{61c}' | '\u{180e}' | '\u{115f}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{ffa0}'
         | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
         | '\u{17b4}' | '\u{17b5}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e01ef}')
@@ -105,6 +107,10 @@ mod tests {
         );
         // Blank to look at, or turning what stands beside it around.
         for c in "\u{34f}\u{200c}\u{17b4}\u{1d173}\u{61c}\u{180e}\u{115f}\u{1160}\u{2800}\u{3164}\u{ffa0}\u{e0100}".chars() {
+            assert_eq!(visible(&c.to_string()), c.escape_unicode().to_string());
+        }
+        // No space to a shell, whatever it looks like.
+        for c in "\u{a0}\u{1680}\u{2000}\u{2003}\u{200a}\u{202f}\u{205f}\u{3000}".chars() {
             assert_eq!(visible(&c.to_string()), c.escape_unicode().to_string());
         }
         let text = "Grüße, 世界 👩‍💻 'a b' \\n";
