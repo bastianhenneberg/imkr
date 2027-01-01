@@ -265,7 +265,7 @@ def run(binary):
 
             def keeper_heard():
                 raw = (root / 'keeper' / 'raw')
-                return raw.exists() and 'may it use Bash: Clean up rm -r build' in raw.read_text(errors='replace')
+                return raw.exists() and 'may it use Bash: `rm -r build` (Clean up)' in raw.read_text(errors='replace')
             # Ten seconds blocked, then the keeper's own hook or its quiet: up to half a minute.
             check('the keeper hears the command, which is not on the screen', until(keeper_heard, 45),
                   cli('-s', 'keeper', 'mail').stdout)

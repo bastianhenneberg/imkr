@@ -194,6 +194,9 @@ pub struct TalkAsk {
     /// The plan it wants approved.
     pub plan: Vec<TextBlock>,
     pub questions: Vec<TalkQuestion>,
+    /// How many characters the machine left out, as it was too long: what is
+    /// asked is more than what is shown here. Say so, and offer no yes.
+    pub cut: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
@@ -570,7 +573,7 @@ fn ask(asks: &wire::Asks) -> TalkAsk {
             open_text(&asks.input)
         },
         plan: if kind == AskKind::Plan {
-            blocks(&prose(&asks.input))
+            blocks(&open_text(&asks.input))
         } else {
             Vec::new()
         },
@@ -590,6 +593,7 @@ fn ask(asks: &wire::Asks) -> TalkAsk {
                     .collect(),
             })
             .collect(),
+        cut: asks.cut,
     }
 }
 
@@ -601,7 +605,8 @@ fn count(n: usize) -> u32 {
 /// `plain::is_unseen`). Not the joiner that emoji are made with.
 fn is_unseen(c: char) -> bool {
     matches!(c, '\u{ad}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{feff}'
-        | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{e0000}'..='\u{e007f}')
+        | '\u{61c}' | '\u{180e}' | '\u{115f}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{ffa0}'
+        | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{e0000}'..='\u{e01ef}')
 }
 
 /// Words to read: line breaks and tabs stay, what steers or hides goes.
@@ -735,6 +740,7 @@ mod wire {
         pub title: String,
         pub input: String,
         pub questions: Vec<Question>,
+        pub cut: u64,
     }
 
     #[derive(Debug, Default, Hash, Deserialize)]
@@ -875,7 +881,7 @@ pub(crate) mod tests {
     #[test]
     fn nothing_hides_in_a_question_or_turns_it_around() {
         let asks = json!({"kind": "permission", "tool": "Bash", "title": "a\nb",
-                          "input": "rm x\u{202e}y\u{1b}[2J\nls"});
+                          "input": "rm x\u{202e}y\u{1b}[2J\nls", "cut": 7});
         let mut kept = TalkLog::default();
         kept.take(page(
             &[prompt(1, "a\u{202e}b\u{1b}[0m\nc")],
@@ -884,11 +890,19 @@ pub(crate) mod tests {
         let talk = kept.talk();
         let asked = talk.asks.unwrap();
         assert_eq!(asked.input, "rm x\\u{202e}y\\u{1b}[2J\nls");
-        assert_eq!(asked.title, "a b");
+        assert_eq!((asked.title.as_str(), asked.cut), ("a b", 7));
         let TalkWhat::Prompt { text, .. } = &talk.rows[0].what else {
             panic!("{:?}", talk.rows);
         };
         assert_eq!(text, "ab[0m\nc");
+
+        let plan = json!({"kind": "plan", "input": "1. rm\u{200b}x"});
+        kept.take(page(&[], &json!({"asks": plan})));
+        let plan = format!("{:?}", kept.talk().asks.unwrap().plan);
+        assert!(plan.contains("200b"), "{plan}");
+        for c in "\u{61c}\u{180e}\u{115f}\u{1160}\u{2800}\u{3164}\u{ffa0}\u{e0100}".chars() {
+            assert_eq!(open_line(&c.to_string()), c.escape_unicode().to_string());
+        }
     }
 
     #[test]

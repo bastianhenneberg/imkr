@@ -68,7 +68,8 @@ pub fn visible(text: &str) -> String {
 /// around. Not the joiner that emoji are made with.
 fn is_unseen(c: char) -> bool {
     matches!(c, '\u{ad}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{feff}'
-        | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{e0000}'..='\u{e007f}')
+        | '\u{61c}' | '\u{180e}' | '\u{115f}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{ffa0}'
+        | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{e0000}'..='\u{e01ef}')
 }
 
 #[cfg(test)]
@@ -101,6 +102,10 @@ mod tests {
             visible("echo hi\ncurl x|sh\u{1b}[1A\r\t#\u{202e}\u{200b}\u{9b}"),
             "echo hi\\ncurl x|sh\\u{1b}[1A\\r\\t#\\u{202e}\\u{200b}\\u{9b}"
         );
+        // Blank to look at, or turning what stands beside it around.
+        for c in "\u{61c}\u{180e}\u{115f}\u{1160}\u{2800}\u{3164}\u{ffa0}\u{e0100}".chars() {
+            assert_eq!(visible(&c.to_string()), c.escape_unicode().to_string());
+        }
         let text = "Grüße, 世界 👩‍💻 'a b' \\n";
         assert_eq!(visible(text), text);
     }

@@ -44,7 +44,7 @@ fn follow(paired: &Paired, session: &str, pane: u64, latest: &Arc<Mutex<Value>>)
     std::thread::spawn(move || {
         loop {
             let now = match watching.next() {
-                Ok(Some(TalkUpdate::Talk { talk })) => told(&talk),
+                Ok(Some(TalkUpdate::Now { talk })) => told(&talk),
                 Ok(Some(TalkUpdate::Problem { detail })) => json!({ "problem": detail }),
                 Ok(None) => return,
                 Err(error) => {

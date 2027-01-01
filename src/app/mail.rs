@@ -25,10 +25,6 @@ const MAIL_LOG: usize = 400;
 /// working in the same turn: that is no stop.
 const STOP_SETTLES: Duration = Duration::from_secs(10);
 
-/// How many lines of a command or a question a note to a keeper begins
-/// with, before it is cut to its room in one line.
-const ASKED_LINES: usize = 4;
-
 /// How long an agent has to work on end for a second stop in the same
 /// state to be told, where it does not say which prompts it took.
 /// A flicker between idle and working is shorter than that.
@@ -189,7 +185,7 @@ fn report_of(pane: &Pane, state: AgentState) -> Option<String> {
     }
     match words(pane, state) {
         Some(Words::Closing(text)) => last_paragraph(&text),
-        Some(Words::Asks(asks)) => crate::pane::in_a_line(&asks.lines(ASKED_LINES).join(" ")),
+        Some(Words::Asks(asks)) => crate::pane::in_a_line(&asks.line()),
         None => crate::pane::last_said(&pane.screen()),
     }
 }
@@ -2269,10 +2265,7 @@ mod tests {
         };
         pane.asks = asks("rm -r build\u{1b}[201~\u{3}");
         let said = super::report_of(&pane, AgentState::Blocked).unwrap();
-        assert!(
-            said.starts_with("may it use Bash: Clean up rm -r build"),
-            "{said}"
-        );
+        assert!(said.starts_with("may it use Bash: `rm -r build"), "{said}");
         assert!(!said.chars().any(char::is_control), "{said:?}");
         pane.asks = asks(&"x ".repeat(5000));
         let long = super::report_of(&pane, AgentState::Blocked).unwrap();

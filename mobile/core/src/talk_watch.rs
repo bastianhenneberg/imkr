@@ -5,7 +5,7 @@
 
 use std::fmt::Write as _;
 use std::io::{BufReader, Read};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -28,7 +28,7 @@ const PAGE: usize = 60;
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum TalkUpdate {
     /// The conversation as it is now.
-    Talk { talk: Talk },
+    Now { talk: Talk },
     /// It cannot be read now: the machine's words. It follows when it can
     /// again.
     Problem { detail: String },
@@ -44,8 +44,9 @@ pub struct TalkWatch {
     state: Mutex<Watching>,
     /// The open stream: only [`TalkWatch::next`] takes it.
     open: Mutex<Option<BufReader<Box<dyn Read + Send>>>>,
-    /// Never held while waiting for the network.
-    log: Mutex<TalkLog>,
+    /// Never held while waiting for the network. Shared with the watches
+    /// that go on from here.
+    log: Arc<Mutex<TalkLog>>,
 }
 
 impl std::fmt::Debug for TalkWatch {
@@ -70,7 +71,20 @@ impl TalkWatch {
             place: place(host, session, pane),
             state: Mutex::new(Watching::default()),
             open: Mutex::new(None),
-            log: Mutex::new(TalkLog::default()),
+            log: Arc::default(),
+        }
+    }
+
+    /// A watch that goes on where this one is, also once this one is
+    /// stopped: what was read stays. For an app that was away.
+    pub fn again(&self) -> Self {
+        Self {
+            client: ImkrClient::new(self.paired.clone()),
+            paired: self.paired.clone(),
+            place: self.place.clone(),
+            state: Mutex::new(Watching::default()),
+            open: Mutex::new(None),
+            log: Arc::clone(&self.log),
         }
     }
 
@@ -162,7 +176,7 @@ impl TalkWatch {
                 "conversation" => {
                     let mut log = lock(&self.log);
                     log.take_json(&frame.data)?;
-                    return Ok(TalkUpdate::Talk { talk: log.talk() });
+                    return Ok(TalkUpdate::Now { talk: log.talk() });
                 }
                 "problem" => {
                     let said: Said =
@@ -266,9 +280,9 @@ mod tests {
                             "older": false, "entries": [prompt(2, "two")]});
         let (port, served) = machine(vec![stream_of(&first), stream_of(&second)]);
         let watch = TalkWatch::new(paired(port), Some("lap top".into()), "w", 3);
-        assert!(matches!(watch.next(), Ok(Some(TalkUpdate::Talk { .. }))));
+        assert!(matches!(watch.next(), Ok(Some(TalkUpdate::Now { .. }))));
         assert!(watch.next().is_err(), "the machine hung up");
-        let Ok(Some(TalkUpdate::Talk { talk })) = watch.next() else {
+        let Ok(Some(TalkUpdate::Now { talk })) = watch.next() else {
             panic!("connects again");
         };
         assert_eq!(ids(&talk), ["e1", "e2"]);
@@ -281,6 +295,27 @@ mod tests {
             asked[1],
             format!("GET {place}&since=a%3A1%2F2 HTTP/1.1\r\n")
         );
+    }
+
+    #[test]
+    fn a_stopped_watch_is_gone_on_from() {
+        let page = |n: u64, cursor: &str, fresh: bool| {
+            stream_of(
+                &json!({"source": "transcript", "id": "a", "cursor": cursor, "fresh": fresh,
+                         "older": false, "entries": [prompt(n, "x")]}),
+            )
+        };
+        let (port, served) = machine(vec![page(1, "a1", true), page(2, "a2", false)]);
+        let watch = TalkWatch::new(paired(port), None, "w", 3);
+        assert!(watch.next().unwrap().is_some());
+        watch.stop();
+        let later = watch.again();
+        let Ok(Some(TalkUpdate::Now { talk })) = later.next() else {
+            panic!("goes on");
+        };
+        assert_eq!(ids(&talk), ["e1", "e2"]);
+        assert_eq!(watch.next(), Ok(None), "this one stays stopped");
+        assert!(served.join().unwrap()[1].contains("&since=a1 "));
     }
 
     #[test]
