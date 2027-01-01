@@ -510,6 +510,16 @@ fn merge(mine: &mut Vec<Entry>, theirs: &[Entry], word: Word) -> bool {
         if !matches!(word, Word::Here) && mine.iter().any(held) {
             entry.key.clear();
         }
+        // Where a machine is, once known, only itself and the user here
+        // say: what is meant for it goes there (#2082).
+        if !word.is_own(&entry.id)
+            && let Some(m) = mine
+                .iter()
+                .find(|m| m.key() == entry.key() && !m.address.is_empty())
+        {
+            entry.address.clone_from(&m.address);
+            entry.user.clone_from(&m.user);
+        }
         match mine.iter_mut().find(|m| m.key() == entry.key()) {
             Some(m) => {
                 let own = word.is_own(&entry.id);
@@ -527,11 +537,14 @@ fn merge(mine: &mut Vec<Entry>, theirs: &[Entry], word: Word) -> bool {
             continue;
         };
         let key = named.key();
-        let or = |new: String, old: &str| if new.is_empty() { old.to_owned() } else { new };
+        let moves =
+            !named.address.is_empty() && (matches!(word, Word::Here) || with_id.address.is_empty());
+        let at = if moves { &named } else { &*with_id };
+        let (address, user) = (at.address.clone(), at.user.clone());
         let named = Entry {
             id: with_id.id.clone(),
-            address: or(named.address, &with_id.address),
-            user: or(named.user, &with_id.user),
+            address,
+            user,
             // A key goes by an id only.
             key: String::new(),
             ..named
@@ -1005,7 +1018,14 @@ pub fn learn_from(host: &str, sessions: &[crate::protocol::SessionInfo]) {
         return;
     };
     note_id(host, &first.machine_id, false);
-    let address = route_of(host).address;
+    // Which machine it is rests on its word: with the id of another host it
+    // would take that one's place.
+    let another = |(name, known): (&String, &HostId)| name != host && known.id == first.machine_id;
+    let address = if host_ids().iter().any(another) {
+        String::new()
+    } else {
+        route_of(host).address
+    };
     // Without the keys it passes on for others: that it answered does not
     // prove they may get in here. Its own key stays — ssh has just checked
     // its host key, so this is that machine speaking for itself, and one
@@ -1025,7 +1045,13 @@ pub fn learn_from(host: &str, sessions: &[crate::protocol::SessionInfo]) {
         .collect();
     change_register(|entries| {
         merge(entries, &theirs, Word::Answer);
-        note_address(entries, &first.machine_id, &address);
+        // Only a gap: where it is, is known, or it was not asked there.
+        if entries
+            .iter()
+            .any(|e| e.id == first.machine_id && e.address.is_empty())
+        {
+            note_address(entries, &first.machine_id, &address);
+        }
     });
 }
 
@@ -1116,8 +1142,14 @@ pub fn settle() -> Vec<String> {
         }
         let known = crate::client::known_hosts();
         if known.contains(&entry.name) {
-            // The register's address, where ssh does not know the name.
-            if !entry.address.is_empty() && !ssh_knows(&entry.name) {
+            // The register's address, where ssh does not know the name. Only
+            // of the machine that is that host: any other can take the name.
+            let is_it = match ids.get(&entry.name).map(|h| h.id.as_str()) {
+                Some(id) if !id.is_empty() => id == entry.id,
+                // Not reached yet.
+                _ => !routes().contains_key(&entry.name) && is_only_one(entry, &entries),
+            };
+            if is_it && !entry.address.is_empty() && !ssh_knows(&entry.name) {
                 remember_route(
                     &entry.name,
                     Route {
@@ -1281,6 +1313,13 @@ fn note_host_keys(address: &str, keys: &[String]) {
 
 /// Takes `name` out of the hosts here, with its address, without a new
 /// removal in the register (it came from there).
+/// Whether no other machine in the register has the name of `entry`.
+fn is_only_one(entry: &Entry, entries: &[Entry]) -> bool {
+    !entries
+        .iter()
+        .any(|e| !e.removed && e.name == entry.name && e.id != entry.id)
+}
+
 /// Whether the host `name`, which the machine `id` answered as (empty if none
 /// did yet), goes out with the removed `entry`. Not when another machine has
 /// that name by now, as one installed anew and paired again does.
@@ -1621,6 +1660,40 @@ mod tests {
         old.id.clear();
         assert!(goes_with(&old, "carol", "c1", &alone));
         assert!(!goes_with(&old, "carol", "c2", &anew));
+    }
+
+    /// #2082: any machine could say where another one is, and got what was
+    /// meant for it.
+    #[test]
+    fn where_a_known_machine_is_only_itself_says() {
+        let at = |name: &str, id: &str, at, address: &str| Entry {
+            address: address.into(),
+            ..entry(name, id, at)
+        };
+        let mine = [at("carol", "c1", 10, "100.64.0.2")];
+        let moved = at("carol", "c1", 20, "100.64.0.9");
+        let by_name = at("carol", "", 20, "100.64.0.9");
+        let after = |theirs: &Entry, word| {
+            let mut mine = mine.to_vec();
+            merge(&mut mine, std::slice::from_ref(theirs), word);
+            assert_eq!(mine.len(), 1, "{mine:?}");
+            mine[0].address.clone()
+        };
+        for word in [Word::Login("b1"), Word::Answer] {
+            assert_eq!(after(&moved, word), "100.64.0.2");
+            assert_eq!(after(&by_name, word), "100.64.0.2");
+        }
+        assert_eq!(after(&moved, Word::Login("c1")), "100.64.0.9");
+        assert_eq!(after(&by_name, Word::Here), "100.64.0.9");
+        // A gap is filled by anyone.
+        let mut mine = vec![entry("carol", "c1", 10)];
+        merge(&mut mine, &[moved], Word::Login("b1"));
+        assert_eq!(mine[0].address, "100.64.0.9");
+        // Heard of by its name first, from another one.
+        let mut mine = vec![by_name];
+        let own = at("carol", "c1", 30, "100.64.0.2");
+        merge(&mut mine, &[own], Word::Login("c1"));
+        assert_eq!(mine[0].address, "100.64.0.2");
     }
 
     #[test]

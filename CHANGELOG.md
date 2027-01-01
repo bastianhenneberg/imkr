@@ -126,6 +126,9 @@
   - `--from` was only refused if it began with "the user". From another machine it now takes an address
     or that machine's user, nothing else. Other words from a pane come with the pane's address.
   - It could fetch what was held in the outbox for another machine, which then never got it.
+  - It could say in the register that another machine is at its own address, or make up one of that
+    name: what was meant for that one went to it. Where a machine is, once known, now only the machine
+    itself says when it logs in here, or `imkr hosts add NAME ADDRESS`.
 - A `config.toml` that cannot be read, such as one that is not UTF-8, passed for no config at all, and the
   next change in the settings menu wrote the defaults over it (#2077). imkr now says so and never
   saves over such a file; reloading it keeps the settings that apply. `imkr account add`, `rename`,

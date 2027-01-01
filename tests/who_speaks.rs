@@ -59,12 +59,15 @@ impl World {
         std::fs::set_permissions(dir.join("run"), mode(0o700)).unwrap();
         let outbox = dir.join("outbox").display().to_string();
         let ssh = format!(
-            "[ \"$1\" = -G ] && {{ echo \"hostname far\"; exit 0; }}\n\
+            "if [ \"$1\" = -G ]; then for host; do :; done\n\
+             [ \"$host\" = carol ] || host=far; echo \"hostname $host\"; exit 0; fi\n\
              case \" $* \" in *\" bob \"*) exit 255;; esac\nfor asked; do :; done\n\
              case \"$asked\" in\n\
              *outbox*returned*) cat >> {outbox}.returned;;\n\
              *outbox*) mv {outbox} {outbox}.taken 2>/dev/null && cat {outbox}.taken;;\n\
-             *ls*) echo '[]';;\n*) exit 1;;\nesac"
+             *ls*) case \" $* \" in *\" 100.64.0.9 \"*) cat {ls} 2>/dev/null || echo '[]';;\n\
+             *) echo '[]';; esac;;\n*) exit 1;;\nesac",
+            ls = dir.join("ls").display()
         );
         for (tool, script) in [("notify-send", "exit 0"), ("ssh", &ssh)] {
             let path = dir.join("bin").join(tool);
@@ -553,4 +556,92 @@ fn a_machine_installed_anew_speaks_once_the_old_one_is_out() {
 
     let hosts = std::fs::read_to_string(world.dir.join("state/imkr/hosts")).unwrap();
     assert_eq!(hosts, "bob\n");
+}
+
+/// #2082: a paired machine could say where another one is, or make up one of
+/// its name. What was meant for that one then went to it, and it was heard as
+/// the user there.
+#[test]
+fn a_host_stays_where_its_own_machine_is() {
+    let carol = "e".repeat(32);
+    let world = World::with("moved", &[], |dir| {
+        let state = dir.join("state/imkr");
+        let register = serde_json::json!([
+            { "name": "bob", "id": BOB, "at": 1 },
+            { "name": "carol", "id": carol, "at": 1, "address": "100.64.0.2" },
+            { "name": "gone", "id": "a".repeat(32), "at": 1, "removed": true },
+        ]);
+        std::fs::write(state.join("machines/register.json"), register.to_string()).unwrap();
+        let ids = serde_json::json!({ "carol": { "id": carol } });
+        std::fs::write(state.join("machines/ids.json"), ids.to_string()).unwrap();
+        let routes = serde_json::json!({ "carol": { "address": "100.64.0.2" } });
+        std::fs::write(state.join("host-routes.json"), routes.to_string()).unwrap();
+        std::fs::write(state.join("hosts"), "carol\ngone\n").unwrap();
+        // bob logs in and tells its register.
+        let said = serde_json::json!([
+            { "name": "carol", "id": carol, "at": now(), "address": "100.64.0.9" },
+            { "name": "carol", "id": "f".repeat(32), "at": now(), "address": "100.64.0.9" },
+        ]);
+        let out = command(dir, env!("CARGO_BIN_EXE_imkr"))
+            .env("IMKR_GATED", BOB)
+            .env("IMKR_HOSTS_TOO", said.to_string())
+            .args(["ls", "--json"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    });
+    let state = world.dir.join("state/imkr");
+    let register = std::fs::read_to_string(state.join("machines/register.json")).unwrap();
+    assert!(register.contains(&"f".repeat(32)), "{register}");
+    until("the server has looked at the register", || {
+        !std::fs::read_to_string(state.join("hosts"))
+            .unwrap()
+            .contains("gone")
+    });
+    let routes = std::fs::read_to_string(state.join("host-routes.json")).unwrap();
+    assert!(
+        routes.contains("100.64.0.2") && !routes.contains("100.64.0.9"),
+        "{routes}"
+    );
+}
+
+/// #2082: nor by answering with the id of another machine.
+#[test]
+fn a_machine_that_answers_as_another_one_does_not_take_its_place() {
+    // A host here whose address is not known, and no host, but at an address.
+    for (session, address) in [("as-host", ""), ("as-known", "100.64.0.2")] {
+        let carol = "e".repeat(32);
+        let world = World::with(session, &[], |dir| {
+            let state = dir.join("state/imkr");
+            let register = serde_json::json!([
+                { "name": "carol", "id": carol, "at": 1, "address": address },
+            ]);
+            std::fs::write(state.join("machines/register.json"), register.to_string()).unwrap();
+            let routes = serde_json::json!({ "far": { "address": "100.64.0.9" } });
+            std::fs::write(state.join("host-routes.json"), routes.to_string()).unwrap();
+            if address.is_empty() {
+                let ids = serde_json::json!({ "carol": { "id": carol } });
+                std::fs::write(state.join("machines/ids.json"), ids.to_string()).unwrap();
+            }
+            // What an imkr answers, with carol's id for its own.
+            let out = command(dir, env!("CARGO_BIN_EXE_imkr"))
+                .env("IMKR_HOSTS_TOO", "[]")
+                .args(["ls", "--json"])
+                .output()
+                .unwrap();
+            let mut said: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            said[0]["machine_id"] = carol.clone().into();
+            said[0]["machines"] = serde_json::json!([
+                { "name": "zoe", "id": "f".repeat(32), "at": now() },
+            ]);
+            std::fs::write(dir.join("ls"), said.to_string()).unwrap();
+        });
+        let file = world.dir.join("state/imkr/machines/register.json");
+        let mut register = String::new();
+        until("far has answered", || {
+            register = std::fs::read_to_string(&file).unwrap();
+            register.contains("zoe")
+        });
+        assert!(!register.contains("100.64.0.9"), "{session}: {register}");
+    }
 }
