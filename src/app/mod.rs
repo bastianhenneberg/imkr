@@ -2688,6 +2688,49 @@ mod tests {
         assert!(sent.contains("a=t") && !sent.contains("a=p"), "{sent}");
     }
 
+    /// What a terminal is left with after `sent`: whether it still waits for
+    /// the rest of an image.
+    fn waits_for_more(sent: &str) -> bool {
+        let mut waits = false;
+        for command in sent.split("\x1b_G").skip(1) {
+            let keys = command.split([';', '\x1b']).next().unwrap_or_default();
+            waits = !keys.contains("a=d") && keys.split(',').any(|key| key == "m=1");
+        }
+        waits
+    }
+
+    /// The image under way was deleted, and the client leaves before the next
+    /// frame it gets: nothing is `sending` anymore, but the terminal waits.
+    #[test]
+    fn a_client_that_leaves_just_after_the_image_was_deleted_is_not_left_waiting() {
+        use crate::locks::Recover;
+        let (mut app, mut far_end) = confirming("image-leave-deleted");
+        shows_large_image(&app, 0, 6 << 20);
+        app.render(true);
+        app.panes[&0].graphics.lock_ok().handle(b"a=d,d=A", (0, 0));
+        app.clients[0].caps.origin = Some(crate::protocol::Origin::default());
+        app.clients[0].drawn_at = Some(Instant::now());
+        app.render(false);
+        assert!(app.clients[0].held);
+        app.detach(1);
+        let sent = output(&messages_to(&mut far_end));
+        assert!(sent.contains("m=1"), "no image was half sent");
+        assert!(!waits_for_more(&sent), "the terminal waits for the rest");
+    }
+
+    /// The same with a new size right before.
+    #[test]
+    fn a_client_that_leaves_just_after_a_new_size_is_not_left_waiting() {
+        let (mut app, mut far_end) = confirming("image-leave-resized");
+        shows_large_image(&app, 0, 6 << 20);
+        app.render(true);
+        app.fit_screen(true);
+        app.detach(1);
+        let sent = output(&messages_to(&mut far_end));
+        assert!(sent.contains("m=1"), "no image was half sent");
+        assert!(!waits_for_more(&sent), "the terminal waits for the rest");
+    }
+
     /// The terminal must not go on waiting for the rest of an image: what
     /// the next program there shows would be taken for it.
     #[test]

@@ -36,6 +36,9 @@ pub(super) struct ImageFeed {
     queue: VecDeque<Arc<Transmission>>,
     /// The image being sent, and how many of its bytes were.
     sending: Option<(Arc<Transmission>, usize)>,
+    /// The terminal got part of an image and waits for the rest, which may
+    /// not come: `sending` can be given up before the terminal is told.
+    waits: bool,
     /// Images the terminal has whole.
     held: HashSet<u32>,
     /// Images no program can show anymore, which the terminal still has.
@@ -54,6 +57,7 @@ impl ImageFeed {
         *self = Self {
             reset: true,
             refill: true,
+            waits: self.waits,
             wanted: std::mem::take(&mut self.wanted),
             missing: std::mem::take(&mut self.missing),
             ..Self::default()
@@ -138,12 +142,15 @@ impl ImageFeed {
     /// nothing to do.
     pub(super) fn next_part(&mut self, room: usize) -> Vec<u8> {
         let mut out = Vec::new();
-        if std::mem::take(&mut self.reset) {
-            out.extend_from_slice(graphics::DELETE_SHOWN);
-        }
         let left = self.sending.as_ref().map_or(0, |(t, at)| t.len() - at);
         if left > room && self.nothing_stays() {
             self.put_back();
+        }
+        if self.sending.is_none() && std::mem::take(&mut self.waits) {
+            out.extend_from_slice(graphics::ABORT);
+        }
+        if std::mem::take(&mut self.reset) {
+            out.extend_from_slice(graphics::DELETE_SHOWN);
         }
         loop {
             if let Some((image, at)) = &mut self.sending {
@@ -154,7 +161,8 @@ impl ImageFeed {
                 let part = image.part(*at, room);
                 out.extend_from_slice(part);
                 *at += part.len();
-                if *at < image.len() {
+                self.waits = *at < image.len();
+                if self.waits {
                     return out;
                 }
                 self.held.insert(image.image);
@@ -186,8 +194,7 @@ impl ImageFeed {
         !self.shown.is_empty() && !self.shown.keys().any(|k| self.wanted.contains_key(k))
     }
 
-    /// The image being sent starts again later. Only before a command that
-    /// deletes, which makes the terminal drop what it has of it.
+    /// The image being sent starts again later.
     fn put_back(&mut self) {
         if let Some((image, _)) = self.sending.take()
             && !self.queue.iter().any(|t| t.image == image.image)
@@ -207,7 +214,6 @@ impl ImageFeed {
     fn place(&mut self, out: &mut Vec<u8>) {
         let mut wanted = self.wanted.clone();
         wanted.retain(|(image, _), _| self.held.contains(image));
-        // First, so that a half-sent image is aborted before anything else.
         for &(image, id) in self.shown.keys() {
             if !wanted.contains_key(&(image, id)) {
                 out.extend(format!("\x1b_Ga=d,d=i,i={image},p={id},q=2\x1b\\").into_bytes());
@@ -239,7 +245,8 @@ impl ImageFeed {
     /// for the rest of an image.
     pub(super) fn close(&mut self) -> Option<&'static [u8]> {
         self.queue.clear();
-        self.sending.take().map(|_| graphics::ABORT)
+        self.sending = None;
+        std::mem::take(&mut self.waits).then_some(graphics::ABORT)
     }
 }
 
