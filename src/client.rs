@@ -2139,20 +2139,27 @@ pub fn unknown_in_hive(name: &str, take: Option<&str>) -> Result<Vec<String>> {
 }
 
 /// The machines of `hive` with the host each is reached at, `None` for this
-/// one. Left out are those not known here, but for the `agreed` ones.
+/// one. Left out are those not known here, but for the `agreed` ones. One the
+/// hive has twice comes once, with the sessions of both.
 pub fn hive_hosts(
     hive: crate::persist::Hive,
     agreed: &[String],
 ) -> Vec<(Option<String>, crate::persist::HiveMachine)> {
-    hive_machines(hive)
-        .into_iter()
-        .filter_map(|machine| {
-            if is_this_machine(&machine) {
-                return Some((None, machine));
-            }
-            Some((Some(reached_as(&machine, agreed)?), machine))
-        })
-        .collect()
+    let mut hosts: Vec<(Option<String>, crate::persist::HiveMachine)> = Vec::new();
+    for machine in hive_machines(hive) {
+        let host = if is_this_machine(&machine) {
+            None
+        } else if let Some(host) = reached_as(&machine, agreed) {
+            Some(host)
+        } else {
+            continue;
+        };
+        match hosts.iter_mut().find(|(known, _)| *known == host) {
+            Some((_, known)) => known.sessions.extend(machine.sessions),
+            None => hosts.push((host, machine)),
+        }
+    }
+    hosts
 }
 
 /// The host to reach `machine` of a hive at: by its name in the hive if
@@ -3127,6 +3134,39 @@ fn is_ctrl_v(event: &Event) -> bool {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    /// A switch ends what an entry of the hive does not have: with this
+    /// machine in it twice, all of it, and the question named none of them.
+    #[test]
+    fn a_machine_twice_in_a_hive_is_one_with_the_sessions_of_both() {
+        use std::collections::BTreeMap;
+        let session = |name: &str| {
+            let layout = crate::persist::Saved::new(1, BTreeMap::new(), BTreeMap::new());
+            let saved_at = 1;
+            (
+                name.to_owned(),
+                crate::persist::HiveSession { saved_at, layout },
+            )
+        };
+        let here = |sessions| crate::persist::HiveMachine {
+            name: "here".into(),
+            hostname: crate::protocol::machine_name(),
+            id: crate::protocol::machine_id(),
+            sessions,
+        };
+        let hive = crate::persist::Hive {
+            machine: crate::protocol::machine_name(),
+            machine_id: crate::protocol::machine_id(),
+            sessions: [session("work")].into(),
+            machines: vec![here(BTreeMap::new()), here([session("play")].into())],
+            ..crate::persist::Hive::default()
+        };
+        let hosts = hive_hosts(hive, &[]);
+        assert_eq!(hosts.len(), 1);
+        assert!(hosts[0].0.is_none());
+        let names: Vec<_> = hosts[0].1.sessions.keys().collect();
+        assert_eq!(names, ["play", "work"]);
+    }
+
     /// A machine whose imkr hangs ends at the deadline, and what it
     /// started is killed: an answer to a phone does not wait for ever.
     #[test]

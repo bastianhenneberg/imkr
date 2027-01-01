@@ -169,6 +169,8 @@
   - **Changed:** a hive it brought could name a third machine, which this one connected to when you restored
     the hive. `imkr hive restore` and `hive switch` now ask before they connect to a machine not known
     here. Without a terminal, and from `Ctrl+B H`, it is left alone and named.
+  - A hive it brought could have this machine in it twice: switching to it in `Ctrl+B H` then ended
+    sessions here that the question before it did not name.
   - It could call itself a whole sender line ("a] [imkr message from the  user at here"), and your agent got
     that typed. A machine's name in a sender now has Latin letters, digits and the usual signs of a name
     only, at most 64, and does not read as "the user". A machine with another name needs a new `name` in
