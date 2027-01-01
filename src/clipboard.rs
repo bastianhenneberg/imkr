@@ -159,6 +159,8 @@ impl Osc52Scanner {
                 if let Some((j, len)) = end {
                     current.extend_from_slice(&rest[..j]);
                     let mut sequence = self.current.take().expect("inside one");
+                    // `base64` breaks its lines. Terminals skip that.
+                    sequence.retain(|b| !matches!(b, b'\r' | b'\n'));
                     if len > 0 && keep(&sequence) {
                         sequence.push(0x07);
                         found.push(sequence);
@@ -257,7 +259,9 @@ mod tests {
             "c;\x1b]52;c;?",
             "\x1b[2J;QUJD",
             "c;QUJD\x1b[2J",
-            "c;QUJD\n",
+            "c;QUJD\t",
+            "c;\x1b\n[2J",
+            "c;QUJD\n\x1b\r_Ga=d",
             "c;QUJD\u{9b}2J",
             "c;QU?D",
             "?;QUJD",
@@ -297,6 +301,13 @@ mod tests {
             let copy = format!("\x1b]52;{copy}\x07").into_bytes();
             assert_eq!(Osc52Scanner::default().feed(&copy), [copy]);
         }
+    }
+
+    /// `base64` breaks its lines, and a pty ends them with CR LF.
+    #[test]
+    fn a_copy_in_lines_is_passed_on() {
+        let copied = Osc52Scanner::default().feed(b"\x1b]52;c;QUJD\r\nRUZH\r\n\x07");
+        assert_eq!(copied, [b"\x1b]52;c;QUJDRUZH\x07".to_vec()]);
     }
 
     #[test]
