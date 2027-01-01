@@ -175,6 +175,21 @@ pub fn input_box(screen: &crate::term::Parser) -> Option<String> {
     input_box_in(&screen_rows(screen, true)).map(|(_, _, written)| written)
 }
 
+/// Whether the empty input line of Claude Code is what `screen` ends with, but
+/// for the rows under it. Stricter than `input_box`, which finds one that the
+/// agent only drew in its answer, or an MCP server in its question: a dialog
+/// has a rule of its own below the first, and indents the second.
+pub fn ends_in_an_empty_input_line(screen: &crate::term::Parser) -> bool {
+    let rows = screen_rows(screen, true);
+    input_box_in(&rows).is_some_and(|(top, bottom, written)| {
+        written.is_empty()
+            && rows[top].starts_with('─')
+            && rows[top + 1].starts_with('❯')
+            && rows[bottom].starts_with('─')
+            && !rows[bottom + 1..].iter().any(|row| is_rule(row))
+    })
+}
+
 /// Each row of `screen` as its program has written it, also while the user
 /// has scrolled up. Dim cells are blanks when `dim_blank`.
 fn screen_rows(screen: &crate::term::Parser, dim_blank: bool) -> Vec<String> {
@@ -197,17 +212,19 @@ fn screen_rows(screen: &crate::term::Parser, dim_blank: bool) -> Vec<String> {
         .collect()
 }
 
+/// Whether `row` is the upper or lower end of a frame.
+fn is_rule(row: &str) -> bool {
+    let row = row.trim();
+    row.chars().filter(|&c| c == '─').count() >= 10
+        && row
+            .chars()
+            .all(|c| matches!(c, '─' | '╭' | '╮' | '╰' | '╯'))
+}
+
 /// The bottom-most framed input line in `text` (`input_box`): the row of
 /// its upper rule and what stands in it.
 fn input_box_in(text: &[String]) -> Option<(usize, usize, String)> {
-    let rule = |row: &str| {
-        let row = row.trim();
-        row.chars().filter(|&c| c == '─').count() >= 10
-            && row
-                .chars()
-                .all(|c| matches!(c, '─' | '╭' | '╮' | '╰' | '╯'))
-    };
-    let rules: Vec<usize> = (0..text.len()).filter(|&i| rule(&text[i])).collect();
+    let rules: Vec<usize> = (0..text.len()).filter(|&i| is_rule(&text[i])).collect();
     let unframed = |row: &str| -> String {
         row.trim()
             .trim_start_matches(INPUT_FRAME)

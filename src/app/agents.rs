@@ -9,7 +9,7 @@ use crate::agent::{self, AgentState};
 use crate::config::Notifications;
 use crate::layout::{Axis, PaneId};
 use crate::menu;
-use crate::pane::{Pane, input_box, shows_working};
+use crate::pane::{Pane, ends_in_an_empty_input_line, shows_working};
 use crate::protocol::{self, RenameTarget, Request};
 
 use super::{
@@ -30,11 +30,16 @@ fn at_rest(pane: &Pane) -> bool {
     let program = pane.program();
     let program = program.as_deref();
     let screen = pane.screen();
-    agent::dialogs_known(program)
-        && input_standing(input_box(&screen), program, &screen).is_some_and(|line| line.is_empty())
+    let empty = if program == Some("codex") {
+        !agent::codex_works(&screen)
+            && input_standing(None, program, &screen).is_some_and(|line| line.is_empty())
+    } else {
+        ends_in_an_empty_input_line(&screen)
+    };
+    empty
+        && agent::dialogs_known(program)
         && !agent::in_dialog(program, &screen)
         && !shows_working(&screen)
-        && !(program == Some("codex") && agent::codex_works(&screen))
 }
 
 /// Whether an agent that was `was` and is `now` has finished: quiet after
@@ -740,6 +745,19 @@ pub(super) mod tests {
                 "blocked",
                 "{program}: {screen}"
             );
+        }
+        // A dialog cut off so far that it looks like none, with an input line
+        // drawn in the answer above it, or in the question of an MCP server.
+        let cut = include_str!("../fixtures/claude-2.1.357/mcp-30x8.txt").trim_end();
+        let line = "─".repeat(28);
+        let drawn = format!("{line}\n❯ \n{line}");
+        let indented: Vec<String> = drawn.lines().map(|row| format!("  {row}")).collect();
+        for screen in [
+            format!("{drawn}\n{cut}"),
+            format!("{cut}\n{}", indented.join("\n")),
+        ] {
+            let mut app = blocked_at("claude", 30, &screen);
+            assert_eq!(listed_after(&mut app, 60_000), "blocked", "{screen}");
         }
         // It works: the spinner says so, and with it gone the question is open.
         let mut app = blocked_at("claude", 80, &working);
