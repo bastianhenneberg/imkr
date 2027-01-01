@@ -888,7 +888,8 @@ imkr never decides by itself, and a key answers only the one request that stands
   space can hide what the command does.
 - If the box has no room for all of this, if the dialog is taller than its pane, so that a part of it
   is off the screen, or if the command was too long to keep, there are no keys: answer it in the
-  terminal.
+  terminal. Nor if the command draws lines like the dialog's own, or if the dialog shows more than
+  the first line of what it is for: then imkr cannot tell the agent's words from the dialog's.
 - The dialog on the pane's screen is for exactly this command, checked again when the key is
   pressed. Of two requests for the same command neither can be answered here.
 - It has stood in the inbox of the terminal the key is pressed in for a second, counted from when

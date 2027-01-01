@@ -60,18 +60,20 @@ pub fn shown<'a>(asked: &'a [Asks], screen: &Parser) -> Option<&'a Asks> {
 /// What Claude Code's dialog for the command of `asks` says beside it, each
 /// row written out: its warnings, its question and the options, and what
 /// stands above the command and is not known from `asks`. `None` when it is
-/// not all on `screen`, or `asks` has not all the agent wrote, or that draws
-/// such lines as part a dialog: what is missing might have been a warning.
+/// not all on `screen`, or draws the lines that part a dialog itself, or
+/// something above the command may be the rest of what the agent says it is
+/// for: that would pass for the dialog's words.
 pub fn beside(asks: &Asks, screen: &Parser) -> Option<Vec<String>> {
     let lines = |text: &str| text.matches(['─', '╌']).count();
-    if asks.cut > 0 || lines(&asks.title) + lines(&asks.input) >= PARTS {
+    if lines(&asks.title) + lines(&asks.input) >= PARTS {
         return None;
     }
     let rows = Rows::of(screen);
     let (top, first, last) = rows.whole()?;
     // The agent's own words, as far as they stand there in one piece. The
     // same words once more are not its own.
-    let mut words = bare(asks.title.trim_end_matches('…'));
+    let first_line = asks.title.strip_suffix('…');
+    let mut words = bare(first_line.unwrap_or(&asks.title));
     let mut above = rows.rows[top + 1..first].iter().peekable();
     above.next_if(|row| is_name(row));
     while let Some(rest) = above
@@ -81,9 +83,14 @@ pub fn beside(asks: &Asks, screen: &Parser) -> Option<Vec<String>> {
         words = rest;
         above.next();
     }
-    let under = &rows.rows[last + 1..];
-    let told = above.chain(under).filter(|row| !row.trim().is_empty());
-    Some(told.map(|row| plain::visible(row.trim_end())).collect())
+    let says = |row: &&String| !row.trim().is_empty();
+    let mut told: Vec<&String> = above.filter(says).collect();
+    if first_line.is_some() && !told.is_empty() {
+        return None;
+    }
+    told.extend(rows.rows[last + 1..].iter().filter(says));
+    let seen = told.iter().map(|row| plain::visible(row.trim_end()));
+    Some(seen.collect())
 }
 
 /// Whether `row` is the first of Claude Code's dialog for a command, and
@@ -690,6 +697,24 @@ mod tests {
         let asks = bash("touch a", says);
         let told = beside(&asks, &drawn(24, 60, &dialog("touch a", says)));
         assert!(told.is_none_or(|rows| !rows.iter().any(|r| r.contains("is safe"))));
+        // It begins like the command, and does not pass for it.
+        let says = "touch a\n it is safe";
+        let asks = bash("touch a\ntouch b", says);
+        let screen = drawn(24, 60, &dialog("touch a\n touch b", says));
+        assert!(shown(std::slice::from_ref(&asks), &screen).is_some());
+        assert_eq!(beside(&asks, &screen), None);
+    }
+
+    /// Its first line is the title then, and nothing stands above it.
+    #[test]
+    fn a_long_command_with_no_word_of_what_for_is_read_like_any() {
+        let asks = Asks::of_hook(&json!({"hook_event_name": "PermissionRequest",
+            "tool_name": "Bash", "tool_input": {"command": "touch a\ntouch b"}}))
+        .unwrap();
+        assert_eq!(asks.title, "touch a…");
+        let screen = drawn(24, 60, &dialog("touch a\n touch b", ""));
+        let told = beside(&asks, &screen).unwrap();
+        assert!(told.iter().any(|row| row.contains("proceed?")), "{told:?}");
     }
 
     /// 0.21.228 did not say where the command begins.

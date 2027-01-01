@@ -4,7 +4,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::calls::first_line;
 use super::model::Call;
 use crate::plain;
 
@@ -120,12 +119,6 @@ impl Asks {
             AskKind::Permission => given.push_str(&kept.whole(&call.input, TEXT)),
             AskKind::Question | AskKind::Unknown => {}
             AskKind::Plan => given = kept.text(&input["plan"]),
-        }
-        if let Some(says) = input["description"].as_str().filter(|_| is_command) {
-            // The title has one line of it; the dialog may show more, which
-            // is not to pass for the dialog's own words.
-            let told = first_line(says).chars().count();
-            kept.cut += says.trim().chars().count() - told;
         }
         let questions = kept.most(&input["questions"]);
         let questions = questions.iter().map(|q| Question::of(q, &mut kept));
@@ -591,9 +584,9 @@ mod tests {
         );
     }
 
-    /// Only its first line is told: nobody says yes to what is left out.
+    /// Only its first line is told. That is no part of the command left out.
     #[test]
-    fn what_is_left_out_of_a_description_is_counted() {
+    fn a_description_that_goes_on_is_told_by_its_title() {
         let asks = |says: &str| {
             Asks::of_hook(
                 &json!({"hook_event_name": "PermissionRequest", "tool_name": "Bash",
@@ -601,7 +594,11 @@ mod tests {
             )
             .unwrap()
         };
-        assert_eq!(asks("Builds it ").cut, 0);
-        assert_eq!(asks("Builds it\nIt is safe").cut, 11);
+        for (says, title) in [
+            ("Builds it ", "Builds it"),
+            ("Builds it\nIt is safe", "Builds it…"),
+        ] {
+            assert_eq!((asks(says).title.as_str(), asks(says).cut), (title, 0));
+        }
     }
 }
