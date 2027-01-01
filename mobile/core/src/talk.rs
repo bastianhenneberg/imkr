@@ -231,12 +231,15 @@ pub struct TalkLog {
     cursor: Option<String>,
     older: bool,
     number: u64,
+    /// How often it began anew.
+    begun: u64,
 }
 
 /// From where in which conversation something older is asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TalkBefore {
     id: String,
+    begun: u64,
     pub order: u64,
 }
 
@@ -282,15 +285,17 @@ impl TalkLog {
         let first = self.entries.values().map(|entry| entry.order).min();
         first.filter(|_| self.older).map(|order| TalkBefore {
             id: self.shown.id.clone(),
+            begun: self.begun,
             order,
         })
     }
 
     /// Adds `json`, the answer to `before`. Nothing when another
-    /// conversation began in the meantime.
+    /// conversation began in the meantime, or this one anew: between what
+    /// was asked for then and the first row now something would be missing.
     pub fn take_older_json(&mut self, before: &TalkBefore, json: &str) -> Result<(), ClientError> {
         let page = shown_from(json)?;
-        if self.shown.id == before.id && page.id == before.id {
+        if self.begun == before.begun && page.id == before.id {
             self.take_older(page, before.order);
         }
         Ok(())
@@ -302,6 +307,7 @@ impl TalkLog {
         if page.fresh || page.id != self.shown.id || page.source != self.shown.source {
             self.entries.clear();
             self.older = page.older;
+            self.begun += 1;
         }
         self.cursor = page.cursor.take();
         self.shown = page;
@@ -907,6 +913,22 @@ pub(crate) mod tests {
         assert_eq!(cut(1999, json!({})), 0);
         // Told that it is whole.
         assert_eq!(cut(2000, json!({"cut": 0})), 0);
+    }
+
+    /// It began anew while older rows were on their way: what they end at
+    /// is not where it begins now.
+    #[test]
+    fn older_rows_from_before_a_fresh_start_leave_no_gap() {
+        let fresh = json!({"fresh": true, "older": true});
+        let mut kept = TalkLog::default();
+        kept.take(page(&[prompt(50, "a")], &fresh));
+        let before = kept.before().unwrap();
+        kept.take(page(&[prompt(200, "b")], &fresh));
+        let older = json!({"source": "transcript", "id": "a", "older": false,
+                           "entries": [prompt(49, "c")]});
+        kept.take_older_json(&before, &older.to_string()).unwrap();
+        let talk = kept.talk();
+        assert!(talk.older && ids(&talk) == ["e200"], "{talk:?}");
     }
 
     /// A command is allowed by how it reads.
