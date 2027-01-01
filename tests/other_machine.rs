@@ -414,11 +414,53 @@ fn a_renamed_machine_is_heard_by_the_name_known_here() {
     let bin = world.dir.join("home/.cargo/bin");
     std::fs::create_dir_all(&bin).unwrap();
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_imkr"), bin.join("imkr")).unwrap();
-    let line = "exec \"${SHELL:-sh}\" -lc 'PATH=$HOME/.cargo/bin:$HOME/.local/bin:$PATH \
-                exec imkr msg --from imkr/0 0 hi'";
-    let vars = [("SSH_ORIGINAL_COMMAND", line), ("IMKR_PANE", "0")];
+    let line = |args: &str| {
+        format!(
+            "exec \"${{SHELL:-sh}}\" -lc 'PATH=$HOME/.cargo/bin:$HOME/.local/bin:$PATH \
+             exec imkr {args}'"
+        )
+    };
+    let msg = line("msg --from imkr/0 0 hi");
+    let vars = [("SSH_ORIGINAL_COMMAND", &*msg), ("IMKR_PANE", "0")];
     let (heard, said) = run_with(&vars, &["gate", &bob]);
     assert!(heard.contains("\"from\":\"bob:imkr/0\""), "{heard} {said}");
+    // Whatever the login shell makes of the words, also behind an older gate.
+    let shell = world.dir.join("bin/changes-words");
+    let changes = "#!/bin/sh\nexec sh -lc \"$(echo \"$2\" | sed 's/ bee / wasp /')\"\n";
+    std::fs::write(&shell, changes).unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let spawn = line(&format!("spawn bee --host far --brief {brief}"));
+    let vars = [
+        ("SSH_ORIGINAL_COMMAND", &*spawn),
+        ("SHELL", shell.to_str().unwrap()),
+    ];
+    let (_, said) = run_with(&vars, &["gate", &bob]);
+    assert!(said.contains("is not passed on"), "{said}");
+    for sent in [&*brief, "=brief.md"] {
+        let spawn = line(&format!("spawn bee --host far --brief {sent}"));
+        let vars = [("SSH_ORIGINAL_COMMAND", &*spawn), ("IMKR_GATED", &*bob)];
+        let args = ["spawn", "bee", "--host", "far", "--brief", &brief];
+        let (_, said) = run_with(&vars, &args);
+        assert!(said.contains("is not passed on"), "{sent}: {said}");
+    }
+    // Nor is a server bob started, which reports for its bee: the line bob
+    // sent was another one. What bob's own command starts still is bob's.
+    std::fs::remove_file(world.dir.join("asked")).unwrap();
+    let report = ["msg", "--from", "claude@here:bee/0", "far:work/0", "done"];
+    let start = line("-s bee new --start");
+    // It was opened before the update and starts this imkr with bob's words.
+    let mcp = line("mcp");
+    let command = ("SSH_ORIGINAL_COMMAND", &*start);
+    let no_line = ("SSH_ORIGINAL_COMMAND", "sh");
+    let holds = ("IMKR_GATED_HERE", "1");
+    let older = ("SSH_ORIGINAL_COMMAND", &*mcp);
+    for vars in [&[command, holds][..], &[older], &[no_line], &[]] {
+        let vars = [&[("IMKR_GATED", &*bob)], vars].concat();
+        let (_, said) = run_with(&vars, &report);
+        assert!(said.contains("is not passed on"), "{vars:?}: {said}");
+    }
+    let (_, said) = run_with(&[("IMKR_GATED", &*bob), command], &report);
+    assert!(passed_on(&world.asked()), "{said}");
 }
 
 /// #2082: a host in another spelling was not seen until a session had noted

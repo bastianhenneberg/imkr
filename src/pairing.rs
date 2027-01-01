@@ -57,12 +57,60 @@ const MARK: &str = "imkr:";
 /// that logged in, as its key says, not as it tells.
 pub const GATED_ENV: &str = "IMKR_GATED";
 
+/// Set next to `GATED_ENV` by the gate, for the command it lets through and
+/// what that one starts. No imkr up to 0.21.228 sets it.
+const HOLDS_ENV: &str = "IMKR_GATED_HERE";
+
+/// Decides once, at the start, whether `GATED_ENV` is meant for this process.
+/// An imkr up to 0.21.228 left it to the sessions a paired machine started:
+/// there what runs in a pane has it, and what the server runs, such as the
+/// report to a bee's keeper. Those were not asked for by the line that came
+/// in by ssh. Whatever is not known to be left over counts, so also a line
+/// with a word the login shell may change (zsh makes a path of `=true`), and
+/// one that started no session: an `imkr mcp` from before the update runs this
+/// imkr with what that machine tells it.
+pub fn settle_gate() {
+    if std::env::var_os(GATED_ENV).is_none() {
+        return;
+    }
+    let own: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let line = std::env::var("SSH_ORIGINAL_COMMAND").unwrap_or_default();
+    let kept = |c: char| c.is_ascii_alphanumeric() || "-_./:@+".contains(c);
+    let another = asked(&line).is_some_and(|(_, args)| {
+        args != own && args.iter().all(|arg| arg.chars().all(kept)) && starts_session(args)
+    });
+    let left_over = another && std::env::var_os(HOLDS_ENV).is_none();
+    if left_over || std::env::var_os("IMKR_PANE").is_some() {
+        leave_gate();
+    } else {
+        // SAFETY: called before this process starts any thread.
+        unsafe { std::env::set_var(HOLDS_ENV, "1") };
+    }
+}
+
+/// Whether imkr with `args` may start the server of a session.
+fn starts_session(mut args: Vec<String>) -> bool {
+    let placed = crate::take_placed(&mut args).is_ok();
+    let first = args.first().map(String::as_str);
+    placed
+        && matches!(
+            first,
+            Some("new" | "start" | "spawn" | "keeper" | "hive" | "revive" | "template" | "proxy")
+        )
+}
+
 /// Takes `GATED_ENV` out of the environment of a server and of what runs in
 /// its panes: a session that a machine started through the gate is one of
 /// this machine, and what is said there is not that machine's word.
 pub fn leave_gate() {
     // SAFETY: called before this process starts any thread.
-    unsafe { std::env::remove_var(GATED_ENV) };
+    unsafe {
+        std::env::remove_var(GATED_ENV);
+        std::env::remove_var(HOLDS_ENV);
+    }
 }
 /// The file `authorized_keys` is copied to before imkr first changes it.
 const BACKUP: &str = "authorized_keys.imkr-backup";
@@ -601,6 +649,42 @@ pub const GATE_REFUSES: &str = "this key is only for imkr's own commands";
 /// Variables set on an imkr command, by name.
 type Vars = Vec<(String, String)>;
 
+/// The variables and the arguments of imkr in `command`, a line as
+/// `client::remote_command_with` writes it; `None` for any other.
+fn asked(command: &str) -> Option<(Vars, Vec<String>)> {
+    let outer = command.strip_prefix("exec \"${SHELL:-sh}\" -lc ")?;
+    let (inner, rest) = sh_word(outer)?;
+    if !rest.is_empty() {
+        return None;
+    }
+    let mut inner = inner.strip_prefix("PATH=$HOME/.cargo/bin:$HOME/.local/bin:$PATH ")?;
+    let mut env = Vec::new();
+    while !inner.starts_with("exec imkr ") {
+        let (key, value) = inner.split_once('=')?;
+        if ![
+            machines::HOSTS_ENV,
+            machines::CALLER_ENV,
+            crate::live::EVENTS_ENV,
+            crate::client::FROM_PANE_OF,
+        ]
+        .contains(&key)
+        {
+            return None;
+        }
+        let (value, rest) = sh_word(value)?;
+        env.push((key.to_owned(), value));
+        inner = rest;
+    }
+    let mut rest = inner.strip_prefix("exec imkr ")?;
+    let mut args = Vec::new();
+    while !rest.is_empty() {
+        let (word, after) = sh_word(rest)?;
+        args.push(word);
+        rest = after;
+    }
+    Some((env, args))
+}
+
 /// What a machine asked to run over ssh, if imkr itself would have sent
 /// it: `client::remote_command_with` of known variables and an imkr
 /// command that does not change who gets in. Checked by building it again,
@@ -609,40 +693,7 @@ pub fn allowed(command: &str) -> Result<(), String> {
     if command == crate::client::INSTALLED_CHECK {
         return Ok(());
     }
-    let parse = || -> Option<(Vars, Vec<String>)> {
-        let outer = command.strip_prefix("exec \"${SHELL:-sh}\" -lc ")?;
-        let (inner, rest) = sh_word(outer)?;
-        if !rest.is_empty() {
-            return None;
-        }
-        let mut inner = inner.strip_prefix("PATH=$HOME/.cargo/bin:$HOME/.local/bin:$PATH ")?;
-        let mut env = Vec::new();
-        while !inner.starts_with("exec imkr ") {
-            let (key, value) = inner.split_once('=')?;
-            if ![
-                machines::HOSTS_ENV,
-                machines::CALLER_ENV,
-                crate::live::EVENTS_ENV,
-                crate::client::FROM_PANE_OF,
-            ]
-            .contains(&key)
-            {
-                return None;
-            }
-            let (value, rest) = sh_word(value)?;
-            env.push((key.to_owned(), value));
-            inner = rest;
-        }
-        let mut rest = inner.strip_prefix("exec imkr ")?;
-        let mut args = Vec::new();
-        while !rest.is_empty() {
-            let (word, after) = sh_word(rest)?;
-            args.push(word);
-            rest = after;
-        }
-        Some((env, args))
-    };
-    let Some((env, args)) = parse() else {
+    let Some((env, args)) = asked(command) else {
         return Err(GATE_REFUSES.into());
     };
     let vars: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
@@ -676,6 +727,7 @@ pub fn gate(args: &[String]) -> Result<()> {
         .arg("-c")
         .arg(&command)
         .env(GATED_ENV, id)
+        .env(HOLDS_ENV, "1")
         // Nor is it a pane here, whatever it has ssh pass on.
         .env_remove("IMKR_PANE")
         .exec();
