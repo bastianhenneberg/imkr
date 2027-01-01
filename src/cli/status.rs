@@ -307,7 +307,12 @@ mod tests {
                 "hook_event_name": event, "tool_name": "Bash", "tool_input": { "command": "ls" },
             })
         };
-        assert!(asks_leave(&hook("PreToolUse"), 3).is_none());
+        // A question is told of before its tool runs: to wait there would
+        // hold the agent up with no dialog to answer.
+        let mut question = hook("PreToolUse");
+        question["tool_name"] = "AskUserQuestion".into();
+        assert!(crate::conversation::Asks::of_hook(&question).is_some());
+        assert!(asks_leave(&question, 3).is_none());
         let of = |hook| match asks_leave(&hook, 3) {
             Some(Request::AskLeave {
                 pane: 3, subagent, ..
