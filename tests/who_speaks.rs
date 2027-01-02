@@ -1991,6 +1991,8 @@ fn hosts_rm_and_add_hold_while_the_server_goes_through_the_register() {
     let bob = |name: &str| serde_json::json!({ "name": name, "id": BOB, "at": 1, "address": "100.64.0.5" });
     let other = serde_json::json!(
         { "name": "beta", "id": "e".repeat(32), "at": 1, "address": "100.64.0.9" });
+    let mut out = bob("beta");
+    out["removed"] = true.into();
     let (rm, typed) = (["hosts", "rm", BOB], "100.64.0.77");
     let [add_beta, add_gamma] = ["beta", "gamma"].map(|name| ["hosts", "add", name, typed]);
     // What the register has, the host that is bob, what the user says, and
@@ -2002,7 +2004,7 @@ fn hosts_rm_and_add_hold_while_the_server_goes_through_the_register() {
         &'a [&'a str],
         [&'a str; 2],
     );
-    let cases: [Case; 5] = [
+    let cases: [Case; 6] = [
         (
             "race-rm",
             vec![bob("beta"), other],
@@ -2025,6 +2027,14 @@ fn hosts_rm_and_add_hold_while_the_server_goes_through_the_register() {
             &["beta"],
             &add_gamma,
             ["100.64.0.5", typed],
+        ),
+        // Taken out before, and back in now.
+        (
+            "race-back",
+            vec![out],
+            &[],
+            &["hosts", "add", "beta"],
+            ["100.64.0.5", ""],
         ),
         // One that is no host yet is asked whether it is there.
         ("race-rm3", vec![bob("beta")], &[], &rm, ["", ""]),
@@ -2052,7 +2062,7 @@ fn hosts_rm_and_add_hold_while_the_server_goes_through_the_register() {
                 "{name}: {host}, {routes}"
             );
         }
-        if hosts.is_empty() {
+        if leads == ["", ""] && hosts.is_empty() {
             let asked = std::fs::read_to_string(&asked).unwrap();
             assert!(!asked[before..].contains(" 100.64.0.5 "), "{name}: {asked}");
         }
