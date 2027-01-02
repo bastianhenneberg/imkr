@@ -1,0 +1,26 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /var/tmp/imkr-lv-b5xvvkaz/work/status-prompt
+
+
+❯ [imkr message from the user at leave-test] MAIL-status-prompt
+
+● ok
+
+✻ Cooked for 0s · done 1:04 AM
+
+❯ /model
+  ⎿  Kept model as Opus 5.6 (default)
+
+❯ RUN touch made-status-prompt
+
+● Bash(touch made-status-prompt)
+  ⎿  Interrupted · What should Claude do instead?
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ────────────────
+  ❯ main
+  ────────────────
+  ⏸ manual mode on

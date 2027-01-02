@@ -362,10 +362,34 @@ pub fn asks_for_rights(screen: &crate::term::Parser) -> Option<&'static str> {
 /// prompts with: under `❯ aider` that is no dialog. A name of the config's
 /// (`extra_agents`) can be a renamed `claude`, so only an agent imkr knows to
 /// be another is left out.
+///
+/// One that Claude Code holds back while a line is begun counts too: the next
+/// key can bring it up.
 pub fn in_dialog(agent: Option<&str>, screen: &crate::term::Parser) -> bool {
     codex_dialog(screen).is_some()
         || codex_picks(screen)
-        || (may_be_claude(agent) && claude_picks(screen))
+        || (may_be_claude(agent)
+            && (claude_picks(screen) || crate::pane::holds_a_dialog_back(screen)))
+}
+
+/// Whether the dialog on `screen` can be said yes or no to. That is how Claude
+/// Code asks for leave, whatever for and however its version draws it (2.1.233 to
+/// 2.1.358); `/model` and `/config`, which the user opens, have no such options.
+/// Enough to say that somebody is waited for, not for what: see
+/// `conversation::shown`.
+pub fn asks_yes_or_no(agent: Option<&str>, screen: &crate::term::Parser) -> bool {
+    if !in_dialog(agent, screen) {
+        return false;
+    }
+    let rows: Vec<String> = screen.live_rows().map(|(row, _)| row).collect();
+    let option = |row: &String| {
+        let row = row.trim_start_matches([' ', '│', '❯']);
+        let text = row.trim_start_matches(|c: char| c.is_ascii_digit());
+        let text = text.strip_prefix(". ").filter(|_| text.len() < row.len());
+        text.and_then(|text| text.split([' ', ',']).next())
+            .is_some_and(|word| ["Yes", "No"].contains(&word))
+    };
+    under_the_last_line(&rows).iter().any(option)
 }
 
 fn may_be_claude(agent: Option<&str>) -> bool {
@@ -393,27 +417,30 @@ const LEAVES: &[&str] = &["esc to cancel", "esc to close", "esc to go back"];
 /// marked still.
 fn claude_picks(screen: &crate::term::Parser) -> bool {
     let rows: Vec<String> = screen.live_rows().map(|(row, _)| row).collect();
-    let lines = |row: &String| {
-        let row = row.trim();
-        row.chars().count() >= 10
-            && (row.chars().all(|c| c == '─') || row.chars().all(|c| c == '▔'))
-    };
-    // What an agent or its command writes stands above the last line, or
-    // within the dialog: it cannot hide the dialog's own last rows.
-    let last = rows.iter().rposition(lines);
-    let under = &rows[last.map_or(0, |at| at + 1)..];
+    let under = under_the_last_line(&rows);
     // Codex's input line, or an option of its own dialogs.
     if under.iter().any(|row| row.starts_with('›')) {
         return false;
     }
     let marked =
         |row: &String| row.trim_matches([' ', '│']).starts_with('❯') || row.contains("  ❯ ");
-    let closes_the_input_line = last.is_some_and(|bottom| {
-        let top = rows[..bottom].iter().rposition(lines);
-        top.is_some_and(|top| rows[top + 1].starts_with('❯'))
-    });
     under.iter().any(|row| tells_how_to_leave(row))
-        || (!closes_the_input_line && under.iter().any(marked))
+        // With its input line in sight the mark is one in the user's status line.
+        || (under.iter().any(marked) && crate::pane::own_input_line(screen).is_none())
+}
+
+/// Whether `row` is a line that parts what Claude Code draws.
+fn parts(row: &str) -> bool {
+    let row = row.trim();
+    row.chars().count() >= 10 && (row.chars().all(|c| c == '─') || row.chars().all(|c| c == '▔'))
+}
+
+/// What stands under the last such line. What an agent or its command writes
+/// stands above it, or within the dialog: it cannot hide the dialog's own last
+/// rows.
+fn under_the_last_line(rows: &[String]) -> &[String] {
+    let last = rows.iter().rposition(|row| parts(row));
+    &rows[last.map_or(0, |at| at + 1)..]
 }
 
 fn tells_how_to_leave(row: &str) -> bool {
@@ -967,6 +994,51 @@ pub(crate) mod tests {
         // What is being typed is no dialog, whatever it says.
         let typed = format!("{line}\n❯ 1. Yes · esc to cancel\n{line}\n  ❯ main · ? for shortcuts");
         assert!(!in_dialog(None, &screen(40, 120, &typed)));
+        // Nor is the status line, in a session with a name.
+        let typed = format!("{line} fix-auth ─\n❯ \n{line}\n  ❯ main");
+        assert!(!in_dialog(None, &screen(40, 81, &typed)));
+    }
+
+    /// Claude Code 2.1.358 does not wait for the user to stop typing, as 2.1.233
+    /// did: it draws the dialog over its input line, with nothing chosen.
+    #[test]
+    fn a_dialog_held_back_by_a_begun_line_is_one() {
+        let screen = |text: &str| {
+            let mut parser = crate::term::Parser::new(40, 120, 0);
+            parser.process(text.trim_end().replace('\n', "\r\n").as_bytes());
+            parser
+        };
+        macro_rules! real {
+            ($name:literal) => {
+                include_str!(concat!("fixtures/claude-2.1.358/held-", $name, ".txt"))
+            };
+        }
+        let held = [
+            real!("command"),
+            real!("command-low"),
+            real!("command-narrow"),
+            real!("file"),
+            real!("question"),
+        ];
+        for text in held {
+            assert!(in_dialog(Some("claude"), &screen(text)), "{text}");
+            assert!(!in_dialog(Some("aider"), &screen(text)), "{text}");
+        }
+        // The same words further up, or in the line itself, are none.
+        let line = "─".repeat(70);
+        let input = |typed: &str| format!("{line}\n❯ {typed}\n{line}\n  ? for shortcuts");
+        let says = "Send or clear your message to answer · ctrl+s to stash";
+        for text in [
+            format!("● {says}\n\n✻ Worked for 3s\n\n{}", input("")),
+            format!(
+                "● {says}, and then much more of the answer that comes\n\n{}",
+                input("")
+            ),
+            format!("● Ready\n\n{}", input(says)),
+            format!("● {says}"),
+        ] {
+            assert!(!in_dialog(Some("claude"), &screen(&text)), "{text}");
+        }
     }
 
     #[test]

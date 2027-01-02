@@ -1,0 +1,16 @@
+
+❯ RUN touch made-named-status
+
+● Bash(touch made-named-status)
+  ⎿  Interrupte· What should Claude do
+
+✻ Cooked for 2s
+
+─────────────────────────────── api-0 ──
+❯
+────────────────────────────────────────
+  ────────────────
+  ❯ main
+  ────────────────
+  ⏸ manual mode on · ← for agents
+                      ● high · /effort

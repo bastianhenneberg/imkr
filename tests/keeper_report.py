@@ -34,7 +34,10 @@ root.mkdir(exist_ok=True)
 imkr = os.environ['KEEPER_TEST_IMKR']
 tty.setraw(0)
 buf = ''; transcript = ['Fake Claude ready']; accepted = []; hooked = []
-working_until = None; working_on = ''; spinner = False; turns = []; jobs = False
+working_until = None; working_on = ''; spinner = False; turns = []; jobs = False; asking = False
+# A dialog of Claude Code stands where its input line was.
+DIALOG = [' Bash command', '', '   git push', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '',
+          ' Esc to cancel · Tab to amend']
 def save():
     # Renamed into place: read while it is written, it would be empty, and
     # an agent at work taken for one at rest.
@@ -58,8 +61,13 @@ def draw():
         status = '✻ Cooked for 3s'
     rows = -(-len(status) // w)
     # A blank row between prompt and answer, as Claude Code draws them.
-    for line in transcript[-max(1, (h - 6 - rows) // 2):]:
+    below = len(DIALOG) + 2 if asking else 6 + rows
+    for line in transcript[-max(1, (h - below) // 2):]:
         out += line[:w] + '\r\n\r\n'
+    if asking:
+        for i, row in enumerate(['─' * w] + DIALOG):
+            out += f'\x1b[{h - len(DIALOG) + i};1H\x1b[K' + row[:w]
+        sys.stdout.write(out); sys.stdout.flush(); return
     out += f'\x1b[{h - 4 - rows};1H' + status
     rule = '─' * min(40, w)
     shown = buf if buf else '\x1b[2mTry "write a test"\x1b[0m'
@@ -71,6 +79,7 @@ def draw():
     out += f'\x1b[{h-3};{3 + len(buf)}H'
     sys.stdout.write(out); sys.stdout.flush()
 def begin(text, whole=''):
+    global asking; asking = False
     global working_until, working_on, jobs
     working_on = text
     if 'JOBS' in whole:
@@ -113,7 +122,7 @@ while True:
             # A question of its own on the screen, reported as Claude Code's
             # Notification hook does.
             transcript.append('● May I push the branch?')
-            draw(); hook('blocked', 'Notification')
+            asking = True; draw(); hook('blocked', 'Notification')
         if what == 'jobs-end':
             # The job ends, the agent takes up its turn and finishes it.
             # As Claude Code: the spinner first, its hook only later (here

@@ -1,0 +1,10 @@
+      auto mode handles these prompts
+      for you
+ ↑ 14 more lines
+  Send or clear your message to answer ·
+  ctrl+s to stash
+
+────────────────────────────────────────
+❯ xxxxxxxxx
+────────────────────────────────────────
+  ⏸ manual mode on

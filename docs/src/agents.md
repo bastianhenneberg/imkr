@@ -88,6 +88,21 @@ thinks; imkr goes by its screen then: while its spinner runs right above its inp
 the dialog replaces, and nothing on its screen asks, it is `● working`. A dialog that shows keeps
 it blocked, spinner or not. `imkr explain` says so. Checked with Claude Code 2.1.341.
 
+`Esc` takes a question of Claude Code or Codex away, and no hook says so. So imkr takes it for over
+once the agent has been at rest for two and a half seconds: its input line in sight and empty, no
+dialog there, no turn running and nothing typed into its pane in that time. Then it is no longer
+blocked anywhere, in the sidebar, the inbox, `imkr agents`, on the phone and on other machines, and
+messages that waited go in after five seconds of quiet. `imkr explain` says that it went by the
+screen. The other way round a question the agent's hooks told of keeps it `◆ blocked` for as long as
+its dialog is there, whatever a hook says after it: of two helper agents one asks and the other goes
+on. Checked with Claude Code 2.1.233 and 2.1.358 and with Codex 0.175.
+
+- With something written in its input line the agent stays blocked after `Esc`, until you send or
+  empty that line. Claude Code and Codex hold a question back while you write, some without a word
+  of it on the screen, and imkr cannot tell that from one that is over.
+- A menu you open yourself, `/model` say, does not make the agent blocked. Messages wait all the same
+  (`a menu or dialog is open there`) until it is closed: they would be taken for your choice.
+
 The hooks call `imkr status working|blocked|idle|clear`, which knows its pane from
 `$IMKR_PANE` and does nothing outside imkr. It reads the hook's JSON from stdin: a subagent
 finishing does not mark the agent done, and the session id is kept to resume the agent later. The
@@ -185,7 +200,8 @@ whose Enter was swallowed, say. A line written by hand, or one imkr cannot show 
 `send` says what stands there: it may be a person's work, which was never stored anywhere.
 Whoever typed it deletes it in the pane.
 
-imkr can see the input line of Claude Code and Codex, and of a shell that marks the end of
+imkr can see the input line of Claude Code, also with a session's name in it or a status line of
+yours under it, of Codex, and of a shell that marks the end of
 its prompt (OSC 133 `B`, which imkr's own shell integration sends since 0.21.140). Where it
 cannot — pi, vim, a shell without such marks — `send` refuses as well: it cannot know what
 stands there, and in a shell its Enter would run it. `--append` types anyway.
@@ -626,6 +642,13 @@ back.
 every message for it waits: typing one in would land in the middle of what you write, and the
 Enter after it would send the lot. Your Enter, Esc or Ctrl+C releases them.
 
+**And to Claude Code and Codex nothing is typed unless their input line is in sight.** In a menu, in
+the transcript view or in a pane too low to show that line nobody can tell what an Enter does, a
+question may stand there. Messages wait (`its input line is not in sight`) until the line is back or
+a hook fetches them. Of other agents imkr does not know the input line, so theirs do not wait for it.
+They wait as well while you look at one of Claude Code's helpers: what is typed there goes to the
+helper.
+
 **And imkr makes sure the Enter arrived.** A program that is still starting up can swallow the
 Enter after a paste; the text then stands in its input line and the agent sits idle with work it
 never began. If the agent has not said it took the line within two seconds and what was typed is
@@ -1035,7 +1058,9 @@ says where the bee waits and what to send, as for a question (below). Typed in i
 either: spawn prints the bee's address only once its agent took the briefing — its prompt
 carried it, or it says it works (an agent without hooks: its input line emptied). A briefing
 that stays in the input line for 40 seconds, Enter sent again included, ends spawn with exit 1
-and `has not begun`, where to look and the Enter to send; the session runs on (#1814). `--account NAME` starts the bee in that account — a used-up default
+and `has not begun`, where to look and the Enter to send; the session runs on (#1814). If imkr
+held the briefing back instead, because no input line was in sight for example, spawn says that
+nothing was typed in, and it goes in by itself later. `--account NAME` starts the bee in that account — a used-up default
 account does not stop the keeper from starting the next bee.
 
 A script that starts bees gives each call an ID of its own: `--request-id nightly-42`. When the

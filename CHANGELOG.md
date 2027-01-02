@@ -19,6 +19,24 @@
   whether the agent took it. Run `imkr hooks --install` once more for it. Changed files, MCP tools,
   subagents and Codex are answered in the terminal as before, and there is no way to allow anything
   over the socket.
+- A question of Claude Code or Codex that you end with `Esc` is over everywhere within about three
+  seconds (#12321): the sidebar, the inbox, `imkr agents`, the phone and other machines showed the
+  agent as blocked until its next prompt, and messages for it waited as long. They now go in a few
+  seconds later. With something written in its input line it stays blocked until you send or empty
+  that line: Claude Code and Codex may hold a question back while you write.
+- An agent whose question is on the screen is blocked in every list, whatever a hook said after it
+  (#12321): while one helper agent of Claude Code asked and another went on, the lists said done. The
+  dialog that Claude Code 2.1.358 draws over a line you have begun is known too.
+- A message for an agent was typed into a menu that was open there (#2115): with `/model` of Claude Code
+  it was lost, and its Enter changed the model of every new session. Messages for Claude Code
+  and Codex now wait while a menu or a dialog is open, and while their input line is not in sight, as
+  in the transcript view or a pane too low for it: nobody can tell there what an Enter does. They
+  wait too while you look at one of Claude Code's helpers, which would get them. `imkr mail` says why.
+- imkr sees the input line of a Claude Code whose session has a name (`--name`, `/rename`), and of one
+  with a status line that draws lines of its own (#12321). `imkr send` typed nothing there, and said
+  that it cannot see the line, or that what the status line shows stood in it.
+- `imkr spawn` no longer says that a briefing was typed in when it was held back, and no longer
+  advises to send an Enter then. It says that the briefing waits, and where to see why.
 
 ## 0.21.229 — 2027-01-01
 

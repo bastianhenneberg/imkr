@@ -1,0 +1,20 @@
+ ▐▛███▜▌   Opus 5 (1M context)
+▝▜█████▛▘  API Usage Billing
+  ▘▘ ▝▝    /…/work/view
+
+
+❯ SLOW 40
+
+· Gitifying…
+  ⎿  Tip: Start with small features or
+     bug fixes, tell Claude to propose a
+     plan, and verify its suggested
+     edits
+
+──────────────────────────────── slow ──
+❯
+────────────────────────────────────────
+  Enter to view · x to stop
+
+  ◯ main
+❯ ● general-purpose  slow            10s

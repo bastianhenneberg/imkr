@@ -1,0 +1,26 @@
+  ⎿  Waiting…
+
+────────────────────────────────────────────────
+ Bash command
+ Runs the probe
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ touch made-laterun
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+   1. Yes
+   2. Yes, and always allow access to
+      /var/tmp/imkr-lv-measured/work/laterun
+      from this project
+   3. Yes, and switch to auto mode · auto mode
+      handles these prompts for you
+   4. No
+
+  Send or clear your message to answer · ctrl+s
+  to stash
+
+────────────────────────────────────────────────
+❯ xxxxxxxxx
+────────────────────────────────────────────────
+  ⏸ manual mode on

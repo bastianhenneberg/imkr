@@ -1,0 +1,20 @@
+
+❯ SLOW 60
+
+✻ Discombobulating… (18s)
+  ⎿  Tip: Running multiple Claude
+     sessions? Press ← on an empty
+     prompt to see them all in one place
+
+────────────────────────────────── h7 ──
+❯
+────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts …
+
+  ◯ main                        ↑ 2 more
+  ◯ general-purpose  h6              18s
+  ◯ general-purpose  h2              18s
+  ◯ general-purpose  h0              18s
+  ◯ general-purpose  h3              18s
+  ● general-purpose  h7              18s
+  ↓ 2 more

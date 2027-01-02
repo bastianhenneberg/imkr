@@ -68,6 +68,8 @@ try:
     agent = root / 'bin' / 'claude'
     agent.write_text(f"""#!{sys.executable}
 import sys
+# imkr types into Claude Code only where it sees its input line; its pane is 21 wide.
+print('─' * 16 + '\\n❯ \\n' + '─' * 16, flush=True)
 for line in sys.stdin:
     with open({str(log)!r}, 'a') as log:
         log.write(line)

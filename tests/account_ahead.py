@@ -14,12 +14,15 @@ import json, os, sys, select, subprocess, time, uuid
 sock = os.path.basename(os.environ.get("IMKR_SOCKET", "x"))
 home = os.environ["HOME"]
 args = sys.argv[1:]
+# imkr types into Claude Code only where it sees its input line.
+def line(): print("─" * 16 + "\n❯ \n" + "─" * 16, flush=True)
 sid = args[args.index("--resume") + 1] if "--resume" in args else str(uuid.uuid4())
 print("fake claude in", os.environ.get("CLAUDE_CONFIG_DIR", "standard"), "args:", " ".join(args), flush=True)
 def hook(state, event, **more):
     data = dict(session_id=sid, hook_event_name=event, **more)
     subprocess.run(["imkr", "status", state, "--agent", "claude"], input=json.dumps(data),
                    text=True, capture_output=True)
+line()
 hook("idle", "SessionStart")
 busy = False
 while True:
@@ -28,15 +31,15 @@ while True:
             busy = True; hook("working", "PreToolUse")
         print("working", time.time(), flush=True); time.sleep(0.3); continue
     if busy:
-        busy = False; hook("idle", "Stop")
+        busy = False; line(); hook("idle", "Stop")
     r, _, _ = select.select([sys.stdin], [], [], 1)
     if r:
-        line = sys.stdin.readline()
-        if not line: break
-        hook("working", "UserPromptSubmit", prompt=line.strip())
+        said = sys.stdin.readline()
+        if not said: break
+        hook("working", "UserPromptSubmit", prompt=said.strip())
         d = f"{home}/.claude/projects/-fake"; os.makedirs(d, exist_ok=True)
-        with open(f"{d}/{sid}.jsonl", "a") as f: f.write(json.dumps({"prompt": line.strip()}) + "\n")
-        print("got:", line.strip()[:60], flush=True)
+        with open(f"{d}/{sid}.jsonl", "a") as f: f.write(json.dumps({"prompt": said.strip()}) + "\n")
+        print("got:", said.strip()[:60], flush=True); line()
         hook("idle", "Stop")
 '''
 

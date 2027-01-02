@@ -172,7 +172,13 @@ const INPUT_FRAME: &[char] = &['│', '┃'];
 /// (vim, a question dialog, an agent we do not know) is left to whoever
 /// asks. The bottom-most box wins, the one being written in.
 pub fn input_box(screen: &crate::term::Parser) -> Option<String> {
-    input_box_in(&screen_rows(screen, true)).map(|(_, _, written)| written)
+    input_box_in(screen).map(|(_, _, written)| written)
+}
+
+/// What stands in Claude Code's own input line, `None` where `screen` shows
+/// none, a dialog below it or the line to one of its helpers (`own_box_in`).
+pub fn own_input_line(screen: &crate::term::Parser) -> Option<String> {
+    own_box_in(screen).map(|(_, _, written)| written)
 }
 
 /// Each row of `screen` as its program has written it, also while the user
@@ -197,34 +203,108 @@ fn screen_rows(screen: &crate::term::Parser, dim_blank: bool) -> Vec<String> {
         .collect()
 }
 
-/// The bottom-most framed input line in `text` (`input_box`): the row of
-/// its upper rule and what stands in it.
-fn input_box_in(text: &[String]) -> Option<(usize, usize, String)> {
-    let rule = |row: &str| {
-        let row = row.trim();
-        row.chars().filter(|&c| c == '─').count() >= 10
-            && row
-                .chars()
-                .all(|c| matches!(c, '─' | '╭' | '╮' | '╰' | '╯'))
+/// Whether `row` is the upper or lower end of a frame.
+fn is_rule(row: &str) -> bool {
+    let row = row.trim();
+    row.chars().filter(|&c| c == '─').count() >= 10
+        && row
+            .chars()
+            .all(|c| matches!(c, '─' | '╭' | '╮' | '╰' | '╯'))
+}
+
+/// Whether `row` can be the upper end of Claude Code's input line in a session
+/// with a name (`--name`, `/rename`): that stands in it at the right, with one
+/// line behind it in 2.1.358 and two in 2.1.233. A long name leaves nothing of
+/// the rule before it, and 2.1.233 breaks it: this is then its last row.
+fn is_named_rule(row: &str) -> bool {
+    let row = row.trim_end();
+    let name = row.trim_end_matches('─');
+    name.len() < row.len() && name.ends_with(' ') && !name.trim().is_empty()
+}
+
+/// Whether the input line between the rows `top` and `bottom` of `text` goes to
+/// a helper the user looks at, and not to the agent: Claude Code names the helper
+/// in its upper end then, as it does a session. 2.1.358 says so in the empty line
+/// (`Message @general-purpose…`), and every version marks another than `main` in
+/// its list below. Of more than five helpers it says there how many are not shown:
+/// `◯ main    ↑ 2 more`.
+fn goes_to_a_helper(text: &[String], top: usize, bottom: usize) -> bool {
+    let hint = text[top + 1].trim_start_matches(INPUT_PROMPTS).trim_start();
+    let other = |row: &String| {
+        let after = row.trim_matches([' ', '❯']).strip_prefix("◯ main");
+        after.is_some_and(|rest| rest.is_empty() || rest.trim_start().starts_with('↑'))
     };
-    let rules: Vec<usize> = (0..text.len()).filter(|&i| rule(&text[i])).collect();
-    let unframed = |row: &str| -> String {
+    hint.starts_with("Message @") || text[bottom + 1..].iter().any(other)
+}
+
+/// The framed input line on `screen` (`input_box`): the rows of its ends and what
+/// stands in it. Claude Code's own (`own_box_in`) before any other, for a status
+/// line of the user's can look like one; else the bottom-most.
+fn input_box_in(screen: &crate::term::Parser) -> Option<(usize, usize, String)> {
+    own_box_in(screen).or_else(|| {
+        let text = screen_rows(screen, true);
+        let rules: Vec<usize> = (0..text.len()).filter(|&i| is_rule(&text[i])).collect();
+        let mut pairs = rules.windows(2).rev();
+        pairs.find_map(|pair| Some((pair[0], pair[1], written_between(&text, pair[0], pair[1])?)))
+    })
+}
+
+/// Claude Code's own input line on `screen`, as `input_box_in`. Its ends begin in
+/// the first column, and the lower one is the last that does. What the agent or
+/// an MCP server draws is indented, as is the status line of the user's that
+/// stands below, and a dialog has such an end of its own.
+fn own_box_in(screen: &crate::term::Parser) -> Option<(usize, usize, String)> {
+    let text = screen_rows(screen, true);
+    // The second of each pair is the frame of older versions.
+    let upper = |row: &String| row.starts_with(['─', '╭']) && is_rule(row);
+    let lower = |row: &String| row.starts_with(['─', '╰']) && is_rule(row);
+    let prompts = |row: &str| row.starts_with(INPUT_PROMPTS) || row.starts_with(INPUT_FRAME);
+    let last = text.iter().rposition(lower)?;
+    // 2.1.233 breaks it too, when it broke the name.
+    let broken = text[..last].iter().rev().take_while(|row| lower(row));
+    let bottom = last - broken.count();
+    let top = (0..bottom)
+        .rev()
+        .find(|&i| upper(&text[i]) || (is_named_rule(&text[i]) && prompts(&text[i + 1])))?;
+    let named = is_named_rule(&text[top]);
+    if !prompts(&text[top + 1])
+        || (named && goes_to_a_helper(&screen_rows(screen, false), top, bottom))
+    {
+        return None;
+    }
+    Some((top, bottom, written_between(&text, top, bottom)?))
+}
+
+/// What stands in the input line between the rows `top` and `bottom`, `None`
+/// where none begins there.
+fn written_between(text: &[String], top: usize, bottom: usize) -> Option<String> {
+    let unframed = |row: &String| -> String {
         row.trim()
             .trim_start_matches(INPUT_FRAME)
             .trim_end_matches(INPUT_FRAME)
             .trim()
             .to_owned()
     };
-    rules.windows(2).rev().find_map(|pair| {
-        let (top, bottom) = (pair[0], pair[1]);
-        let inside: Vec<String> = text[top + 1..bottom].iter().map(|r| unframed(r)).collect();
-        let first = inside.first()?;
-        let written = first.strip_prefix(INPUT_PROMPTS)?;
-        let mut lines = vec![written.trim().to_owned()];
-        lines.extend(inside[1..].iter().cloned());
-        Some((top, bottom, lines.join("\n").trim().to_owned()))
-    })
+    let inside: Vec<String> = text[top + 1..bottom].iter().map(unframed).collect();
+    let mut lines = vec![inside.first()?.strip_prefix(INPUT_PROMPTS)?.trim()];
+    lines.extend(inside[1..].iter().map(String::as_str));
+    Some(lines.join("\n").trim().to_owned())
 }
+
+/// What `shows_its_question` saw last, how long ago, and what was so then: after
+/// which output, with which state by the hooks.
+#[derive(Clone, Copy)]
+struct Looked {
+    at: Instant,
+    output: Instant,
+    reported: Option<AgentState>,
+    shows: bool,
+}
+
+/// How long that holds while the screen changes. An agent at work draws all the
+/// time, and a look at a pane of 200x50 takes over a millisecond: ten times a
+/// second in each of ten panes is more than a tenth of a processor.
+const LOOK_AGAIN: Duration = Duration::from_millis(500);
 
 /// How many questions of a turn are kept: more than ever wait at once.
 const ASKED_KEPT: usize = 16;
@@ -296,6 +376,28 @@ pub fn shows_working(screen: &crate::term::Parser) -> bool {
         .is_some_and(|rest| rest.starts_with('…') || rest.starts_with("..."))
 }
 
+/// Whether Claude Code holds a dialog back right over its input line, as a
+/// line is begun there: nothing in it is chosen yet, and it takes the keys as
+/// soon as that line is sent or emptied. Its last row says so, `Send or clear
+/// your message to answer · ctrl+s to stash`, also where a low pane shows no
+/// more of it than that (2.1.358).
+pub fn holds_a_dialog_back(screen: &crate::term::Parser) -> bool {
+    const SAYS: &str = "clear your message to answer";
+    /// Room behind it for the key of `to stash`, which can be another.
+    const KEY: usize = 40;
+    let boxed = input_box_in(screen);
+    if boxed.is_none() {
+        return false;
+    }
+    let (paragraphs, _) = around(screen, boxed);
+    let Some(nearest) = paragraphs.first() else {
+        return false;
+    };
+    let words = nearest.join(" ");
+    let end = words.rfind(SAYS).map(|at| &words[at + SAYS.len()..]);
+    end.is_some_and(|rest| rest.chars().count() <= KEY)
+}
+
 /// What stands in a composer, without its mark.
 fn bare(composer: &str) -> &str {
     composer.strip_prefix('›').unwrap_or(composer).trim()
@@ -313,12 +415,21 @@ pub fn works_unasked(screen: &crate::term::Parser) -> bool {
 
 /// `imkr explain`'s reason for an agent whose hooks reported `reported`
 /// and that is shown `state`: the hooks win unless its screen says
-/// otherwise (`agent::past_its_turn`).
-fn hooks_why(reported: AgentState, state: Option<AgentState>) -> String {
+/// otherwise (`agent::past_its_turn`). `ended_unsaid`: its screen did already
+/// (`Pane::end_question`).
+fn hooks_why(reported: AgentState, state: Option<AgentState>, ended_unsaid: bool) -> String {
+    if ended_unsaid && state == Some(AgentState::Idle) {
+        return "its hooks reported blocked (`imkr status`), but its input line is empty and no \
+                dialog is open: idle"
+            .into();
+    }
     let said = format!("its hooks reported {} (`imkr status`)", reported.name());
     match state {
         Some(AgentState::Working) if reported != AgentState::Working => {
             format!("{said}, but its spinner runs above its input line: working")
+        }
+        Some(AgentState::Blocked) if reported != AgentState::Blocked => {
+            format!("{said}, but a question of its own is open on its screen: blocked")
         }
         Some(AgentState::Background) => {
             format!("{said}, but it names jobs of its own still running: background")
@@ -330,8 +441,15 @@ fn hooks_why(reported: AgentState, state: Option<AgentState>) -> String {
 /// The paragraphs above the input box, the nearest first, each as its
 /// rows without frame; and the rows under the box (its footer).
 fn above_and_below(screen: &crate::term::Parser) -> (Vec<Vec<String>>, Vec<String>) {
+    around(screen, input_box_in(screen))
+}
+
+/// `above_and_below` for the input box that is there (`input_box_in`).
+fn around(
+    screen: &crate::term::Parser,
+    boxed: Option<(usize, usize, String)>,
+) -> (Vec<Vec<String>>, Vec<String>) {
     let rows = screen_rows(screen, false);
-    let boxed = input_box_in(&screen_rows(screen, true));
     let (end, footer) = boxed.map_or((rows.len(), Vec::new()), |(top, bottom, _)| {
         (top, rows[bottom + 1..].to_vec())
     });
@@ -438,9 +556,11 @@ pub struct Pane {
     shell: Arc<Mutex<Shell>>,
     /// The agent state the program reported with `imkr status`.
     pub reported: Option<AgentState>,
-    /// Since when its agent, blocked by what its hooks said, is seen at its
-    /// input line with no dialog (`App::watch_input_lines`).
-    pub at_input_since: Option<Instant>,
+    /// Since when its agent, blocked by what its hooks said, is seen with
+    /// nothing open and nothing begun (`App::end_questions`).
+    pub rests_since: Option<Instant>,
+    /// It is not its hooks that said idle, but its screen (`end_question`).
+    pub ended_unsaid: bool,
     /// How often the agent has said it took an input line (its
     /// `UserPromptSubmit` hook). Counts up only; the one proof that what
     /// imkr typed here really went off.
@@ -484,6 +604,7 @@ pub struct Pane {
     /// What its agent asked in this turn, by its hooks, the last one last;
     /// `conversation::shown` has the one that waits.
     pub asked: Vec<Asks>,
+    looked: Cell<Option<Looked>>,
     /// A name the user gave the pane, shown instead of the program.
     pub name: Option<String>,
     /// Whether the question on the screen was answered: input came while it
@@ -941,7 +1062,8 @@ impl Pane {
             links: Arc::new(Mutex::new(Vec::new())),
             shell: Arc::new(Mutex::new(Shell::default())),
             reported: None,
-            at_input_since: None,
+            rests_since: None,
+            ended_unsaid: false,
             failure: None,
             session: None,
             session_reports: 0,
@@ -951,6 +1073,7 @@ impl Pane {
             asked: Vec::new(),
             name: None,
             answered: Cell::new(false),
+            looked: Cell::new(None),
             prompts: 0,
             fresh_start: false,
             addressed: Cell::new(false),
@@ -1365,6 +1488,45 @@ impl Pane {
         })
     }
 
+    /// The question its hooks told of is over, and none of them said so: what
+    /// they reported last counts no more.
+    pub fn end_question(&mut self) {
+        self.reported = Some(AgentState::Idle);
+        self.ended_unsaid = true;
+        self.rests_since = None;
+    }
+
+    /// Whether a question of its agent is on the screen, whatever its hooks
+    /// said since they told of one: of two helper agents one asks and the other
+    /// goes on, or the agent itself stops. A menu the user opened is none.
+    ///
+    /// Which question it is need not be told here (`conversation::shown`): a
+    /// file to change, an MCP tool and a dialog of another version count too.
+    fn shows_its_question(&self) -> bool {
+        if self.asked.is_empty() {
+            return false;
+        }
+        let (output, reported) = (self.last_output(), self.reported);
+        if let Some(last) = self.looked.get()
+            && last.reported == reported
+            && (last.output == output || last.at.elapsed() < LOOK_AGAIN)
+        {
+            return last.shows;
+        }
+        let program = self.program();
+        let screen = self.screen();
+        let shows = agent::asks_yes_or_no(program.as_deref(), &screen)
+            || holds_a_dialog_back(&screen)
+            || crate::conversation::shown(&self.asked, &screen).is_some();
+        self.looked.set(Some(Looked {
+            at: Instant::now(),
+            output,
+            reported,
+            shows,
+        }));
+        shows
+    }
+
     /// What the agent in this pane is doing, `None` without an agent.
     pub fn agent_state(&self) -> Option<AgentState> {
         if let Some((_, state)) = self.remote_agent() {
@@ -1386,6 +1548,9 @@ impl Pane {
             asking && (name.as_deref() == Some("codex") || !self.answered.get()),
             failed,
         )?;
+        if self.shows_its_question() {
+            return Some(AgentState::Blocked);
+        }
         let state = agent::quiet_codex(state, self.reported, name.as_deref(), || {
             agent::codex_works(&self.screen())
         });
@@ -1465,7 +1630,7 @@ impl Pane {
         } else if found.as_ref().is_some_and(|(name, _)| name == "codex") && phrase.is_some() {
             "Codex shows live dialog controls: blocked, including while redrawing".to_owned()
         } else if let Some(reported) = self.reported {
-            hooks_why(reported, state)
+            hooks_why(reported, state, self.ended_unsaid)
         } else if found.is_none() {
             let name = argv[0].rsplit('/').next().unwrap_or(&argv[0]);
             format!(
@@ -1929,6 +2094,7 @@ impl Pane {
 
     /// Notes what a hook of its agent says it asks, the last one last.
     pub fn note_asked(&mut self, asks: Asks) {
+        self.looked.set(None);
         self.asked.retain(|known| *known != asks);
         self.asked.push(asks);
         let over = self.asked.len().saturating_sub(ASKED_KEPT);
@@ -1953,6 +2119,7 @@ impl Pane {
     #[cfg(test)]
     pub fn show(&self, bytes: &[u8]) {
         self.parser.lock_ok().process(bytes);
+        self.looked.set(None);
     }
 
     /// Types `bytes` into the pane: queued for its program, all or
@@ -2464,6 +2631,41 @@ pub(crate) mod tests {
         }
         assert!(pane.shows_codex());
         pane
+    }
+
+    /// An agent at work draws all the time, and each look costs: it is looked at
+    /// again when half a second is over, or its hooks say something new.
+    #[test]
+    fn a_question_is_looked_for_twice_a_second() {
+        let mut pane = ready_pane_of("sh", "printf 'ready'; read x");
+        let draws = |pane: &Pane, screen: &str| {
+            let screen = format!("\x1b[2J\x1b[H{}", screen.trim_end().replace('\n', "\r\n"));
+            pane.parser.lock_ok().process(screen.as_bytes());
+            *pane.last_output.lock_ok() = Instant::now();
+        };
+        let asks = include_str!("fixtures/claude-2.1.233/helper-narrow.txt");
+        pane.reported = Some(AgentState::Working);
+        draws(&pane, asks);
+        assert!(!pane.shows_its_question(), "its hooks told of none");
+        pane.note_asked(Asks::default());
+        assert!(pane.shows_its_question());
+        draws(&pane, "at work");
+        assert!(pane.shows_its_question(), "not looked at again yet");
+        pane.reported = Some(AgentState::Idle);
+        assert!(!pane.shows_its_question(), "a hook said something");
+        draws(&pane, asks);
+        assert!(!pane.shows_its_question());
+        let long_ago = |pane: &Pane| {
+            let mut looked = pane.looked.get().unwrap();
+            looked.at = looked.at.checked_sub(LOOK_AGAIN).unwrap();
+            pane.looked.set(Some(looked));
+        };
+        long_ago(&pane);
+        assert!(pane.shows_its_question(), "half a second is over");
+        // Not drawn since: nothing can be new.
+        pane.parser.lock_ok().process(b"\x1b[2J");
+        long_ago(&pane);
+        assert!(pane.shows_its_question());
     }
 
     /// Writes an Enter and waits until the pane shows `next`, the last of
@@ -3171,21 +3373,31 @@ pub(crate) mod tests {
     #[test]
     fn explain_says_when_the_screen_beats_the_hooks() {
         assert_eq!(
-            hooks_why(AgentState::Blocked, Some(AgentState::Working)),
+            hooks_why(AgentState::Blocked, Some(AgentState::Working), false),
             "its hooks reported blocked (`imkr status`), but its spinner runs above its \
              input line: working"
         );
         assert_eq!(
-            hooks_why(AgentState::Idle, Some(AgentState::Background)),
+            hooks_why(AgentState::Idle, Some(AgentState::Background), false),
             "its hooks reported idle (`imkr status`), but it names jobs of its own still \
              running: background"
+        );
+        assert_eq!(
+            hooks_why(AgentState::Idle, Some(AgentState::Blocked), true),
+            "its hooks reported idle (`imkr status`), but a question of its own is open on its \
+             screen: blocked"
         );
         for (reported, state) in [
             (AgentState::Blocked, AgentState::Blocked),
             (AgentState::Working, AgentState::Working),
         ] {
-            assert!(hooks_why(reported, Some(state)).ends_with(", that wins"));
+            assert!(hooks_why(reported, Some(state), false).ends_with(", that wins"));
         }
+        assert_eq!(
+            hooks_why(AgentState::Idle, Some(AgentState::Idle), true),
+            "its hooks reported blocked (`imkr status`), but its input line is empty and no \
+             dialog is open: idle"
+        );
     }
 
     /// Bug #1820, with Claude Code 2.1.341's own screens at 120 columns.

@@ -1,0 +1,17 @@
+ ▐▛███▜▌   Claude Code v2.1.233
+▝▜█████▛▘  Opus 5 (1M context) · API Usage Billing
+  ▘▘ ▝▝    /…/work/view
+
+
+❯ SLOW 40
+
+✻ Slithering…
+  ⎿  Tip: Running multiple Claude sessions? Press ← on an empty prompt to see them all in one place
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────── p ──
+❯
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Enter to view · x to stop                                                                 ● high · /effort
+
+  ◯ main
+❯ ● general-purpose  p                                                                                      3s

@@ -333,8 +333,9 @@ def run(binary):
             tell(start_mute, 'ASK about six')
             asked = until(lambda: talk(start_mute).get('state') == 'blocked', 10)
             cli('-s', session, 'send', '--for-the-user', '--pane', pane, '--key', 'esc')
+            # As after any turn: done until its pane was looked at.
             check('a question ended with Esc waits no more', asked
-                  and until(lambda: talk(start_mute).get('state') == 'idle', 10), talk(start_mute))
+                  and until(lambda: talk(start_mute).get('state') in ('idle', 'done'), 10), talk(start_mute))
             typed = cli('-s', session, 'send', '--for-the-user', '--no-dialog', '--pane', pane, '--key', 'end')
             check('and a key from its conversation goes there again', typed.returncode == 0, typed.stderr)
 

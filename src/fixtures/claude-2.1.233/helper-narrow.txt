@@ -1,0 +1,20 @@
+● RESULT SEEN
+
+✻ Waiting for 2 background agents to
+  finish
+
+────────────────────────────────────────
+ Bash       · from the general-purpose
+ command    agent
+
+   touch h2
+   Runs the probe
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and always allow access to
+      helpers/ from this project
+   3. No
+
+ Esc to cancel · Tab to amend · ctrl+e
+ to explain
