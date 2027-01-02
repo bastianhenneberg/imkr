@@ -1773,7 +1773,7 @@ fn an_address_typed_here_is_for_the_machine_meant() {
     assert!(world.imkr(&["hosts"]).contains("the same machine as hotel"));
     world.imkr(&["hosts", "add", "beta", "100.64.0.2"]);
     for file in ["ids.json", "names.json"] {
-        assert!(stands_for(file).is_null(), "{file}");
+        assert!(stands_for(file).is_null(), "{file}: {}", stands_for(file));
     }
     let register = std::fs::read_to_string(machines.join("register.json")).unwrap();
     let entries: Vec<serde_json::Value> = serde_json::from_str(&register).unwrap();

@@ -988,17 +988,19 @@ pub fn register_add(name: &str, route: &Route) -> Result<()> {
     let id = ids.get(name).map_or("", |h| h.id.as_str());
     let gated = std::env::var_os(crate::pairing::GATED_ENV).is_some();
     let mut done = Ok(());
-    change_register(|entries| done = add(entries, name, id, route, gated));
-    done?;
-    // Typed here with an address: whatever answers there is the machine
-    // meant, not the one that went by this name so far.
-    if !gated && !route.address.is_empty() {
-        forget_id(name);
-        change_names(|names| {
-            names.remove(&folded(name));
-        });
-    }
-    Ok(())
+    change_register(|entries| {
+        done = add(entries, name, id, route, gated);
+        // Typed here with an address: whatever answers there is the machine
+        // meant, not the one that went by this name so far. Under the lock
+        // still: a server noting the names meanwhile put that one back.
+        if done.is_ok() && !gated && !route.address.is_empty() {
+            forget_id(name);
+            change_names(|names| {
+                names.remove(&folded(name));
+            });
+        }
+    });
+    done
 }
 
 /// `register_add` to `entries`; `id`: what the host `name` is known by here,
