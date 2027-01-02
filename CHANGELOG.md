@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.21.230 — 2027-01-02
 
+- **Before you update:** update every machine before the next `imkr settings sync`, then look through
+  `imkr hosts` for a machine that answers under two names. Contacts lost to a session named `contacts`
+  are gone: pair them again (#2110). More on each below.
 - Where a program hides its cursor, as Claude Code does, the terminal is told its place all the same. An
   input method shows what is being typed there, for Japanese or Chinese, and not where imkr drew last
   (#12303). The cursor stays hidden.

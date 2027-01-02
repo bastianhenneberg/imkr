@@ -3993,7 +3993,7 @@ checksum = "6e44b0a4eaa4c82f441d50a963f2d5f05a787240aeee097597033e72accfd22f"
 
 [[package]]
 name = "imkr"
-version = "0.21.229"
+version = "0.21.230"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
