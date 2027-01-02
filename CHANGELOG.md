@@ -89,6 +89,8 @@
     name has only plain letters, digits, `-`, `_` and `.`, for agents and to become a host here by itself.
   - `imkr hosts rm` and `hosts add` hold when the server goes through the register at that moment, as it does
     once a minute (#2105). It could write the old address back, and messages went to the machine just taken out.
+    The same could happen with two imkr that changed the hosts at the same moment: one change was lost. An imkr
+    from before still running does not wait for the others, so restart or `imkr update` all of it.
   - **Changed:** `imkr hosts rm NAME` drops the messages that wait in the outbox for that machine and says
     how many: the next machine of that name got them. `imkr hosts add NAME` says so when it brings back a
     machine that was taken out.

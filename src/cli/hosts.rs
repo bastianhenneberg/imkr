@@ -221,13 +221,13 @@ fn remove_host(name: &str) -> Result<()> {
         .collect();
     // Out of the register too, on every machine: finding it over
     // another one must not bring it back.
-    let (registered, changes) = crate::machines::register_remove(name);
+    let removed = crate::machines::register_remove(name);
+    let (registered, changes) = (removed.machines, removed.changes);
     for (other, id) in &registered {
         print_row!("Taken out: {}", format!("{other} {id}").trim_end());
     }
-    let forgotten = client::forget_host(name);
     if registered.is_empty() {
-        if !forgotten {
+        if !removed.was_host {
             bail!("{name} is not remembered; hosts from the settings go there");
         }
         print_row!(
@@ -271,8 +271,6 @@ fn remove_host(name: &str) -> Result<()> {
              imkr leaves that line alone."
         );
     }
-    // Last, as the above asks by it.
-    crate::machines::forget_id(name);
     Ok(())
 }
 

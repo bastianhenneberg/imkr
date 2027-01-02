@@ -783,41 +783,43 @@ fn next_running_session(but: Option<&str>) -> Option<(Option<String>, String)> {
 
 /// Notes `host` for the session list, once it was reached.
 pub fn remember_host(host: &str) {
-    let mut hosts = remembered_hosts();
-    if hosts.iter().any(|h| h == host) {
+    if remembered_hosts().iter().any(|h| h == host) {
         return;
     }
     crate::machines::note_way(host);
-    hosts.push(host.to_owned());
-    if let Ok(path) = hosts_file() {
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
+    change_hosts(|hosts| {
+        if !hosts.iter().any(|h| h == host) {
+            hosts.push(host.to_owned());
         }
-        let _ = std::fs::write(path, hosts.join("\n") + "\n");
+    });
+}
+
+/// Changes the hosts remembered. Returns whether that made a difference.
+fn change_hosts(change: impl FnOnce(&mut Vec<String>)) -> bool {
+    let _lock = crate::machines::hosts_lock();
+    let before = remembered_hosts();
+    let mut hosts = before.clone();
+    change(&mut hosts);
+    if hosts == before {
+        return false;
     }
+    let mut lines = hosts.join("\n");
+    if !lines.is_empty() {
+        lines.push('\n');
+    }
+    if let Ok(path) = hosts_file() {
+        let _ = crate::machines::write_whole(&path, lines.as_bytes());
+    }
+    true
 }
 
 /// Forgets `host` again, with its address. False if it was not
 /// remembered.
 pub fn forget_host(host: &str) -> bool {
-    let mut hosts = remembered_hosts();
-    let before = hosts.len();
-    hosts.retain(|h| h != host);
-    if hosts.len() == before {
-        crate::machines::forget_route(host);
-        return false;
-    }
-    if let Ok(path) = hosts_file() {
-        let text = if hosts.is_empty() {
-            String::new()
-        } else {
-            hosts.join("\n") + "\n"
-        };
-        let _ = std::fs::write(path, text);
-    }
+    let was_one = change_hosts(|hosts| hosts.retain(|h| h != host));
     // After the host: one without its address would be asked by its bare name.
     crate::machines::forget_route(host);
-    true
+    was_one
 }
 
 /// The hosts `imkr --host` reached before.

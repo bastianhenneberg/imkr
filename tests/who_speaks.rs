@@ -2123,6 +2123,173 @@ fn the_server_waits_until_a_machine_is_taken_out_wholly() {
     assert!(routes.contains("100.64.0.9"), "{routes}");
 }
 
+/// The files of the hosts here, each read, changed and written back. Who did
+/// that while another one did lost what that one wrote: the address of a machine
+/// taken out stayed, and messages went on to it.
+#[test]
+fn two_who_change_the_hosts_at_once_lose_nothing() {
+    let bob = serde_json::json!({ "name": "beta", "id": BOB, "at": 1, "address": "100.64.0.5" });
+    let gamma = serde_json::json!({ "name": "gamma", "id": "e".repeat(32), "at": 1, "address": "100.64.0.77" });
+    let cases: [(&str, &[&str], [bool; 2]); 3] = [
+        (
+            "both-add",
+            &["hosts", "add", "gamma", "100.64.0.77"],
+            [true, true],
+        ),
+        // Where it is, the register says: its route is what is written first.
+        ("both-known", &["hosts", "add", "gamma"], [true, true]),
+        ("both-rm", &["hosts", "rm", "beta"], [false, false]),
+    ];
+    for (name, said, [has_beta, has_gamma]) in cases {
+        let known = [&bob, &gamma];
+        let known = if name == "both-known" {
+            &known[..]
+        } else {
+            &known[..1]
+        };
+        let world = World::with(name, &[], |dir| {
+            known_here(dir, &serde_json::json!(known), &[("beta", BOB)]);
+            let routes = serde_json::json!({ "beta": { "address": "100.64.0.5" } });
+            std::fs::write(dir.join("state/imkr/host-routes.json"), routes.to_string()).unwrap();
+        });
+        let state = world.dir.join("state/imkr");
+        let read = |file: &str| std::fs::read_to_string(state.join(file)).unwrap_or_default();
+        let lock = std::fs::File::create(state.join("machines/hosts.lock")).unwrap();
+        lock.lock().unwrap();
+        // Another one has read all of it and writes it back with a host more.
+        let mut hosts = read("hosts");
+        hosts.push_str("\ndelta\n");
+        let more = |file: &str, entry: serde_json::Value| {
+            let mut all: serde_json::Value = serde_json::from_str(&read(file)).unwrap();
+            all["delta"] = entry;
+            (file.to_owned(), all.to_string())
+        };
+        let files = [
+            ("hosts".to_owned(), hosts),
+            more(
+                "host-routes.json",
+                serde_json::json!({ "address": "100.64.0.6" }),
+            ),
+            more(
+                "machines/ids.json",
+                serde_json::json!({ "id": "d".repeat(32) }),
+            ),
+        ];
+        std::thread::scope(|scope| {
+            scope.spawn(|| world.imkr(said));
+            std::thread::sleep(Duration::from_secs(1));
+            for (file, text) in files {
+                std::fs::write(state.join(file), text).unwrap();
+            }
+            drop(lock);
+        });
+        for file in ["hosts", "host-routes.json", "machines/ids.json"] {
+            let text = read(file);
+            assert!(text.contains("delta"), "{name}: {file}: {text}");
+            assert_eq!(text.contains("beta"), has_beta, "{name}: {file}: {text}");
+            // It has no id here until it answers.
+            let has_gamma = has_gamma && !file.contains("ids");
+            assert_eq!(text.contains("gamma"), has_gamma, "{name}: {file}: {text}");
+        }
+    }
+}
+
+/// `far` is a host by the settings, which `hosts rm` leaves alone. So does what
+/// is known of it.
+#[test]
+fn a_host_of_the_settings_keeps_its_id_when_rm_refuses_it() {
+    let world = World::with("rm-far", &[], |dir| {
+        known_here(dir, &serde_json::json!([]), &[("far", BOB)]);
+        std::fs::write(dir.join("state/imkr/hosts"), "").unwrap();
+    });
+    let out = command(&world.dir, env!("CARGO_BIN_EXE_imkr"))
+        .args(["hosts", "rm", "far"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("hosts from the settings"), "{said}");
+    let ids = std::fs::read_to_string(world.dir.join("state/imkr/machines/ids.json")).unwrap();
+    assert!(ids.contains(BOB), "{ids}");
+}
+
+/// What goes with a change to the register is done before the next one has it:
+/// else a machine added at once lost its host, or one taken out got it back.
+#[test]
+fn rm_add_and_an_answer_are_done_one_after_the_other() {
+    let bob = |out: bool| {
+        serde_json::json!([
+        { "name": "beta", "id": BOB, "at": 1, "address": "100.64.0.9", "removed": out }])
+    };
+    let (rm, add) = (["hosts", "rm", "beta"], ["hosts", "add", "beta"]);
+    // What is done first, by the user or the server, and what the user says
+    // meanwhile.
+    type Case<'a> = (&'a str, Option<&'a [&'a str]>, &'a [&'a str], bool);
+    let cases: [Case; 3] = [
+        ("after-rm", Some(&rm), &add, true),
+        ("after-add", Some(&add), &rm, false),
+        ("after-said", None, &rm, false),
+    ];
+    for (name, first, then, is_host) in cases {
+        let mut lock = None;
+        let world = World::with(name, &[], |dir| {
+            let out = first == Some(&add[..]);
+            let hosts: &[_] = match (out, first) {
+                (true, _) => &[],
+                (_, None) => &[("beta", "")],
+                _ => &[("beta", BOB)],
+            };
+            known_here(dir, &bob(out), hosts);
+            if !out {
+                let routes = serde_json::json!({ "beta": { "address": "100.64.0.9" } });
+                let file = dir.join("state/imkr/host-routes.json");
+                std::fs::write(file, routes.to_string()).unwrap();
+            }
+            if first.is_none() {
+                answers_as(dir, BOB, &bob(false));
+            }
+            // What comes after the register stands still at this.
+            let file = std::fs::File::create(dir.join("state/imkr/machines/hosts.lock")).unwrap();
+            file.lock().unwrap();
+            lock = Some(file);
+        });
+        let state = world.dir.join("state/imkr");
+        let read = |file: &str| std::fs::read_to_string(state.join(file)).unwrap_or_default();
+        let entry = || {
+            let all: serde_json::Value =
+                serde_json::from_str(&read("machines/register.json")).unwrap();
+            let all = all.as_array().unwrap().iter();
+            all.clone().find(|e| e["id"] == BOB).unwrap().clone()
+        };
+        let removed = || entry()["removed"] == true;
+        std::thread::scope(|scope| {
+            if let Some(first) = first {
+                let was = removed();
+                scope.spawn(|| world.imkr(first));
+                until("the register has the first", || removed() != was);
+            } else {
+                until("bob's answer counts", || entry()["spoke"] == true);
+            }
+            let between = removed();
+            scope.spawn(|| world.imkr(then));
+            std::thread::sleep(Duration::from_secs(1));
+            let now = removed();
+            // Before it can fail: the others wait for it.
+            drop(lock.take());
+            assert_eq!(now, between, "{name}: it did not wait");
+        });
+        for file in ["hosts", "host-routes.json"] {
+            assert_eq!(
+                read(file).contains("beta"),
+                is_host,
+                "{name}: {}",
+                read(file)
+            );
+        }
+        let ids = read("machines/ids.json");
+        assert!(is_host || !ids.contains("beta"), "{name}: {ids}");
+    }
+}
+
 /// The same between the answer of a machine that is no host yet and making it
 /// one: what the user said until then counts. How long that is, is up to the
 /// machine.

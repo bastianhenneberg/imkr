@@ -85,14 +85,57 @@ fn read_json<T: for<'de> Deserialize<'de> + Default>(path: Result<PathBuf>) -> T
 /// Writes `value` to `path` whole, through a file beside it, so a reader
 /// never sees half of it.
 fn write_json<T: Serialize>(path: Result<PathBuf>, value: &T) -> Result<()> {
-    let path = path?;
+    write_whole(&path?, &serde_json::to_vec_pretty(value)?)
+}
+
+pub(crate) fn write_whole(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let part = path.with_extension("part");
-    std::fs::write(&part, serde_json::to_vec_pretty(value)?)?;
+    std::fs::write(&part, bytes)?;
     std::fs::rename(part, path)?;
     Ok(())
+}
+
+const HOSTS_LOCK: &str = "hosts.lock";
+
+/// For who changes what is noted of the hosts here: their names
+/// (`client::remembered_hosts`), `routes` and `host_ids`. Held from reading to
+/// writing, or what another process wrote in between is lost (#2105). Taken
+/// last: nothing done with it held takes another lock, or this one again. Who
+/// only reads needs none, as the files are replaced whole.
+pub(crate) fn hosts_lock() -> Option<std::fs::File> {
+    locked(HOSTS_LOCK)
+}
+
+/// Holds the lock `name` until the file returned is dropped; `None` if that
+/// cannot be had, and then it goes without.
+fn locked(name: &str) -> Option<std::fs::File> {
+    let file = dir().ok()?.join(name);
+    crate::platform::lock_file(&file, true).ok().flatten()
+}
+
+/// Changes what `file` has, with `lock` held.
+fn change_json<T>(lock: &str, file: fn() -> Result<PathBuf>, change: impl FnOnce(&mut T))
+where
+    T: Serialize + for<'de> Deserialize<'de> + Default + Clone + PartialEq,
+{
+    let _lock = locked(lock);
+    let before: T = read_json(file());
+    let mut now = before.clone();
+    change(&mut now);
+    if now != before {
+        let _ = write_json(file(), &now);
+    }
+}
+
+fn change_routes(change: impl FnOnce(&mut BTreeMap<String, Route>)) {
+    change_json(HOSTS_LOCK, routes_file, change);
+}
+
+fn change_ids(change: impl FnOnce(&mut BTreeMap<String, HostId>)) {
+    change_json(HOSTS_LOCK, ids_file, change);
 }
 
 /// The addresses noted for machines, by name.
@@ -102,19 +145,18 @@ pub fn routes() -> BTreeMap<String, Route> {
 
 /// Notes how `name` is reached, if that is new.
 pub fn remember_route(name: &str, route: Route) {
-    let mut routes = routes();
-    if routes.get(name) == Some(&route) || route.address.is_empty() {
+    if route.address.is_empty() || routes().get(name) == Some(&route) {
         return;
     }
-    routes.insert(name.to_owned(), route);
-    let _ = write_json(routes_file(), &routes);
+    change_routes(|routes| {
+        routes.insert(name.to_owned(), route);
+    });
 }
 
 pub fn forget_route(name: &str) {
-    let mut routes = routes();
-    if routes.remove(name).is_some() {
-        let _ = write_json(routes_file(), &routes);
-    }
+    change_routes(|routes| {
+        routes.remove(name);
+    });
 }
 
 /// An error for a machine let in through the gate that wants to go on to
@@ -912,8 +954,7 @@ pub fn register() -> Vec<Entry> {
 }
 
 fn register_lock() -> Option<std::fs::File> {
-    let file = dir().ok()?.join("register.lock");
-    crate::platform::lock_file(&file, true).ok().flatten()
+    locked("register.lock")
 }
 
 /// Acts on the register as it is now, while nobody changes it: a host taken
@@ -1037,9 +1078,17 @@ pub fn register_add(name: &str, route: &Route) -> Result<()> {
     let gated = std::env::var(crate::pairing::GATED_ENV).ok();
     let typed = gated.is_none() && !route.address.is_empty();
     let mut done = Ok(());
+    // For `remember_host` below: by LOGIN@NAME it asks about the name.
+    if route.address.is_empty() {
+        ask_ssh_of(name);
+        if let Some((_, name)) = name.rsplit_once('@') {
+            ask_ssh_of(name);
+        }
+    }
     // All of it under the lock: a paired machine could ask while someone here
     // adds another one by that name, and put its own address in place of that.
-    change_register(|entries| {
+    let _lock = register_lock();
+    change_locked(|entries| {
         let may = gated.as_ref().map_or(Ok(()), |id| may_add_itself(name, id));
         done = may.and_then(|()| add(entries, name, id, route, gated.is_some()));
         if done.is_err() {
@@ -1216,13 +1265,22 @@ pub fn meanings(name: &str) -> Vec<Entry> {
     }
 }
 
-/// What `imkr hosts rm NAME` does to the register: a removal with the
-/// time, which travels to the other machines. Gives the name and id of each
-/// machine that went, none if the register did not know `name`. An id takes out that machine only, also where another
+/// What `register_remove` took out.
+pub struct Removed {
+    /// The name and id of each machine, none if the register did not know it.
+    pub machines: Vec<(String, String)>,
+    /// What changed in `authorized_keys`.
+    pub changes: crate::pairing::Changes,
+    /// Whether the name was a host here.
+    pub was_host: bool,
+}
+
+/// What `imkr hosts rm NAME` does: a removal in the register with the
+/// time, which travels to the other machines, and no host here. An id takes out that machine only, also where another
 /// one has its name: a machine installed anew is a new one. Both are a
 /// machine's own word, so one that has the id or name of another goes with
 /// it and never stays for it (#2082).
-pub fn register_remove(name: &str) -> (Vec<(String, String)>, crate::pairing::Changes) {
+pub fn register_remove(name: &str) -> Removed {
     // Held until its hosts are gone too: a server that goes through the register
     // in between would take a host from the next machine of that name.
     let _lock = register_lock();
@@ -1298,7 +1356,6 @@ pub fn register_remove(name: &str) -> (Vec<(String, String)>, crate::pairing::Ch
         let _ = write_json(former_file(), &former);
     });
     let entries = register();
-    // `name` itself is the caller's to forget.
     let others = gone.iter().flat_map(|(_, id)| hosts_of(id));
     let hosts: std::collections::BTreeSet<String> = hosts
         .into_iter()
@@ -1327,7 +1384,17 @@ pub fn register_remove(name: &str) -> (Vec<(String, String)>, crate::pairing::Ch
             drop_host(&host);
         }
     }
-    (gone, changes)
+    let was_host = crate::client::forget_host(name);
+    // If its key is still let in, it is taken out once more, by what the name
+    // stands for. A host of the settings stays one.
+    if !changes.failed && (was_host || !gone.is_empty()) {
+        forget_id(name);
+    }
+    Removed {
+        machines: gone,
+        changes,
+        was_host,
+    }
 }
 
 /// Whether `name` is what one of the user's machines is called: this one, a
@@ -1554,15 +1621,7 @@ fn first_names() -> BTreeMap<String, String> {
 
 fn change_names(change: impl FnOnce(&mut BTreeMap<String, String>)) {
     // Never the register's lock while this one is held.
-    let _lock = dir()
-        .ok()
-        .and_then(|dir| crate::platform::lock_file(&dir.join("names.lock"), true).ok());
-    let before = first_names();
-    let mut names = before.clone();
-    change(&mut names);
-    if names != before {
-        let _ = write_json(names_file(), &names);
-    }
+    change_json("names.lock", names_file, change);
 }
 
 /// Keeps the names that are new here: first the hosts', which someone here
@@ -2130,26 +2189,19 @@ pub fn host_ids() -> BTreeMap<String, HostId> {
 }
 
 pub fn note_id(host: &str, id: &str, from_register: bool) {
-    let mut ids = host_ids();
-    let known = ids.get(host).cloned().unwrap_or_default();
-    let entry = HostId {
-        id: id.to_owned(),
-        from_register: from_register || known.from_register,
-        paired: known.paired,
-        claims: known.claims,
-    };
-    if ids.get(host) != Some(&entry) {
-        ids.insert(host.to_owned(), entry);
-        let _ = write_json(ids_file(), &ids);
-    }
+    change_ids(|ids| {
+        let known = ids.entry(host.to_owned()).or_default();
+        id.clone_into(&mut known.id);
+        known.from_register |= from_register;
+    });
 }
 
 fn note_claim(host: &str, id: &str) {
-    let mut ids = host_ids();
-    if ids.get(host).map_or("", |h| h.claims.as_str()) != id {
-        id.clone_into(&mut ids.entry(host.to_owned()).or_default().claims);
-        let _ = write_json(ids_file(), &ids);
-    }
+    change_ids(|ids| {
+        if ids.get(host).map_or("", |h| h.claims.as_str()) != id {
+            id.clone_into(&mut ids.entry(host.to_owned()).or_default().claims);
+        }
+    });
 }
 
 /// What to say of a host that answers as another machine than the one it is
@@ -2167,9 +2219,9 @@ pub fn claimed(ids: &BTreeMap<String, HostId>, host: &str) -> Option<String> {
 }
 
 fn note_paired(host: &str, address: &str) {
-    let mut ids = host_ids();
-    address.clone_into(&mut ids.entry(host.to_owned()).or_default().paired);
-    let _ = write_json(ids_file(), &ids);
+    change_ids(|ids| {
+        address.clone_into(&mut ids.entry(host.to_owned()).or_default().paired);
+    });
 }
 
 /// The names, `folded`, by which what is sent from here is for the machine `id`:
@@ -2193,10 +2245,9 @@ pub fn names_of(id: &str) -> Vec<String> {
 /// Forgets what the name `host` stood for: the next machine of that name is
 /// another one.
 pub fn forget_id(host: &str) {
-    let mut ids = host_ids();
-    if ids.remove(host).is_some() {
-        let _ = write_json(ids_file(), &ids);
-    }
+    change_ids(|ids| {
+        ids.remove(host);
+    });
 }
 
 /// The address the ssh login this runs in came from, none outside of one.
@@ -2323,8 +2374,10 @@ pub fn learn_from(asked: &Asked, sessions: &[crate::protocol::SessionInfo]) {
         at.address.clear();
     }
     let (mut proven, mut known, mut counts) = (false, false, false);
-    change_register(|entries| {
-        // Under the lock: `register_add` waits for it, or was before this.
+    // Until the host is noted too: `register_add` and `register_remove` wait for
+    // it, or were before this.
+    let _lock = register_lock();
+    change_locked(|entries| {
         counts = asked.still_holds();
         if !counts {
             return;
