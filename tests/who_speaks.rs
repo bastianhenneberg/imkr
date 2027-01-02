@@ -1927,6 +1927,214 @@ fn the_next_machine_of_a_name_is_reached_at_its_own_address() {
     }
 }
 
+/// A world whose server is held up while it goes through the register, at a
+/// question to ssh that only this raises: about `at`, no host here. In front of
+/// `entries` the register has `q7-first`, one like that. `hosts` with the way to
+/// each, all of bob's.
+fn held_up(name: &str, at: &str, entries: &[serde_json::Value], hosts: &[&str]) -> World {
+    let world = World::with(name, &[("HELD_UP", "1")], |dir| {
+        let first = serde_json::json!(
+            { "name": "q7-first", "id": "f".repeat(32), "at": 1, "address": "100.64.0.8" });
+        let all: Vec<_> = std::iter::once(&first).chain(entries).collect();
+        known_here(dir, &serde_json::json!(all), &[]);
+        let state = dir.join("state/imkr");
+        let of_all = |value: serde_json::Value| -> String {
+            let all = hosts.iter().map(|host| ((*host).to_owned(), value.clone()));
+            serde_json::Value::Object(all.collect()).to_string()
+        };
+        let ids = of_all(serde_json::json!({ "id": BOB, "from_register": true }));
+        std::fs::write(state.join("machines/ids.json"), ids).unwrap();
+        let routes = of_all(serde_json::json!({ "address": "100.64.0.5" }));
+        std::fs::write(state.join("host-routes.json"), routes).unwrap();
+        std::fs::write(state.join("hosts"), hosts.join("\n")).unwrap();
+        let ssh = dir.join("bin/ssh");
+        let script = std::fs::read_to_string(&ssh).unwrap();
+        let (top, rest) = script.split_once('\n').unwrap();
+        let dir = dir.display();
+        let wait = format!(
+            "if [ -n \"$HELD_UP\" ] && [ \"$*\" = \"-G -- {at}\" ]; then : > {dir}/inside\n\
+             n=0; while [ ! -e {dir}/on ] && [ $n -lt 600 ]; do sleep .05; n=$((n+1)); done; fi"
+        );
+        std::fs::write(ssh, format!("{top}\n{wait}\n{rest}")).unwrap();
+    });
+    until("the server goes through the register", || {
+        world.dir.join("inside").exists()
+    });
+    world
+}
+
+impl World {
+    /// Lets the server of `held_up` go on, until it is through the register.
+    fn goes_on(&self) {
+        let through = || {
+            let tried = self.dir.join("state/imkr/machines/tried.json");
+            std::fs::read_to_string(tried).is_ok_and(|text| text.contains(&"f".repeat(32)))
+        };
+        let let_go = self.dir.join("on").exists();
+        assert!(let_go || !through(), "it was not held up");
+        std::fs::write(self.dir.join("on"), "").unwrap();
+        until("it is through", through);
+        // It asks the machines that are no host yet, all at once.
+        until("it asks the machines", || {
+            let asked = std::fs::read_to_string(self.dir.join("ls.asked")).unwrap_or_default();
+            asked.contains(" 100.64.0.8 ")
+        });
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+/// Once a minute the server goes through the register, and asks ssh about the
+/// names in it. What the user said meanwhile was undone: messages went to the
+/// machine just taken out.
+#[test]
+fn hosts_rm_and_add_hold_while_the_server_goes_through_the_register() {
+    let bob = |name: &str| serde_json::json!({ "name": name, "id": BOB, "at": 1, "address": "100.64.0.5" });
+    let other = serde_json::json!(
+        { "name": "beta", "id": "e".repeat(32), "at": 1, "address": "100.64.0.9" });
+    let (rm, typed) = (["hosts", "rm", BOB], "100.64.0.77");
+    let [add_beta, add_gamma] = ["beta", "gamma"].map(|name| ["hosts", "add", name, typed]);
+    // What the register has, the host that is bob, what the user says, and
+    // where each name leads then.
+    type Case<'a> = (
+        &'a str,
+        Vec<serde_json::Value>,
+        &'a [&'a str],
+        &'a [&'a str],
+        [&'a str; 2],
+    );
+    let cases: [Case; 5] = [
+        (
+            "race-rm",
+            vec![bob("beta"), other],
+            &["beta"],
+            &rm,
+            ["100.64.0.9", ""],
+        ),
+        (
+            "race-add",
+            vec![bob("beta")],
+            &["beta"],
+            &add_beta,
+            [typed, ""],
+        ),
+        // bob has a new name, which its host here takes on.
+        ("race-rm2", vec![bob("gamma")], &["beta"], &rm, ["", ""]),
+        (
+            "race-add2",
+            vec![bob("gamma")],
+            &["beta"],
+            &add_gamma,
+            ["100.64.0.5", typed],
+        ),
+        // One that is no host yet is asked whether it is there.
+        ("race-rm3", vec![bob("beta")], &[], &rm, ["", ""]),
+    ];
+    for (name, entries, hosts, said, leads) in cases {
+        // Held up where the name is decided on, which nothing but the register
+        // has; `beta` is asked about for the host too.
+        let renamed = entries[0]["name"] == "gamma";
+        let at = if renamed { "gamma" } else { "q7-first" };
+        let world = held_up(name, at, &entries, hosts);
+        world.imkr(said);
+        let asked = world.dir.join("ls.asked");
+        let before = std::fs::read_to_string(&asked).unwrap_or_default().len();
+        world.goes_on();
+        let read = |file: &str| {
+            std::fs::read_to_string(world.dir.join("state/imkr").join(file)).unwrap_or_default()
+        };
+        let routes: serde_json::Value = serde_json::from_str(&read("host-routes.json")).unwrap();
+        let is_host = |host: &str| read("hosts").lines().any(|line| line == host);
+        for (host, at) in ["beta", "gamma"].into_iter().zip(leads) {
+            let way = routes[host]["address"].as_str().unwrap_or_default();
+            assert_eq!(
+                (way, is_host(host)),
+                (at, !at.is_empty()),
+                "{name}: {host}, {routes}"
+            );
+        }
+        if hosts.is_empty() {
+            let asked = std::fs::read_to_string(&asked).unwrap();
+            assert!(!asked[before..].contains(" 100.64.0.5 "), "{name}: {asked}");
+        }
+    }
+}
+
+/// And the other way round: it waits for who changes the register.
+#[test]
+fn the_server_waits_for_a_change_to_the_register() {
+    let bob = serde_json::json!(
+        { "name": "gamma", "id": BOB, "at": 1, "address": "100.64.0.5" });
+    let world = held_up("race-lock", "q7-first", &[bob], &["beta"]);
+    let state = world.dir.join("state/imkr");
+    let lock = std::fs::File::create(state.join("machines/register.lock")).unwrap();
+    lock.lock().unwrap();
+    std::fs::write(world.dir.join("on"), "").unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    let hosts = || std::fs::read_to_string(state.join("hosts")).unwrap();
+    assert_eq!(hosts().trim(), "beta");
+    drop(lock);
+    until("the host has its new name", || hosts().trim() == "gamma");
+}
+
+/// The same between the answer of a machine that is no host yet and making it
+/// one: what the user said until then counts. How long that is, is up to the
+/// machine.
+#[test]
+fn a_machine_becomes_a_host_by_what_holds_as_it_answers() {
+    let bob = |name: &str| serde_json::json!({ "name": name, "id": BOB, "at": 1, "address": "100.64.0.9" });
+    let mut out = bob("q7-nas");
+    out["at"] = now().into();
+    out["removed"] = true.into();
+    let other = "e".repeat(32);
+    // What the register has by then, and which host stands for whom.
+    let cases: [(_, _, Option<(&str, &str)>, _); 5] = [
+        ("answer-same", bob("q7-nas"), None, true),
+        ("answer-out", out, None, false),
+        ("answer-named", bob("q8-nas"), None, false),
+        (
+            "answer-spelt",
+            bob("q7-nas"),
+            Some(("Q7-nas", &other)),
+            false,
+        ),
+        ("answer-known", bob("q7-nas"), Some(("office", BOB)), false),
+    ];
+    for (name, register, host, becomes) in cases {
+        let world = held_up(name, "q7-first", &[bob("q7-nas")], &[]);
+        answers_as(&world.dir, BOB, &serde_json::json!([]));
+        let machines = world.dir.join("state/imkr/machines");
+        let asked = || std::fs::read_to_string(world.dir.join("ls.asked")).unwrap_or_default();
+        // It answers only once the register is held here.
+        let ssh = world.dir.join("bin/ssh");
+        let script = std::fs::read_to_string(&ssh).unwrap();
+        let held = format!(
+            "case \" $* \" in *\" 100.64.0.9 \"*ls*) n=0; while [ ! -e {0}/out ] && \
+             [ $n -lt 600 ]; do sleep .05; n=$((n+1)); done;; esac\ncase \"$asked\" in",
+            world.dir.display()
+        );
+        std::fs::write(&ssh, script.replacen("case \"$asked\" in", &held, 1)).unwrap();
+        std::fs::write(world.dir.join("on"), "").unwrap();
+        until("bob is asked", || asked().contains(" 100.64.0.9 "));
+        let lock = std::fs::File::create(machines.join("register.lock")).unwrap();
+        lock.lock().unwrap();
+        std::fs::write(world.dir.join("out"), "").unwrap();
+        std::thread::sleep(Duration::from_secs(1));
+        known_here(&world.dir, &serde_json::json!([register]), host.as_slice());
+        drop(lock);
+        let hosts = || {
+            let hosts = std::fs::read_to_string(world.dir.join("state/imkr/hosts"));
+            hosts.unwrap_or_default()
+        };
+        let is_host = || hosts().lines().any(|host| host == "q7-nas");
+        if becomes {
+            until("it is a host", is_host);
+        } else {
+            std::thread::sleep(Duration::from_secs(1));
+            assert!(!is_host(), "{name}: {}", hosts());
+        }
+    }
+}
+
 /// A host added with its address stands for no machine until it answers, also
 /// if the register has one of that name.
 #[test]

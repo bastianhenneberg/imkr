@@ -87,6 +87,8 @@
     a name that leads to it; those of one that is no host here and has no known address, or that is called
     like an entry of your ssh config, cannot, until you type `imkr hosts add NAME` or pair the two. Such a
     name has only plain letters, digits, `-`, `_` and `.`, for agents and to become a host here by itself.
+  - `imkr hosts rm` and `hosts add` hold when the server goes through the register at that moment, as it does
+    once a minute (#2105). It could write the old address back, and messages went to the machine just taken out.
   - **Changed:** `imkr hosts rm NAME` drops the messages that wait in the outbox for that machine and says
     how many: the next machine of that name got them. `imkr hosts add NAME` says so when it brings back a
     machine that was taken out.

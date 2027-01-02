@@ -659,6 +659,20 @@ impl Entry {
         }
     }
 
+    /// Whether it is about another machine, and by what name.
+    fn is_another(&self) -> bool {
+        self.id != crate::protocol::machine_id()
+            && self.name != crate::protocol::machine_name()
+            && !self.name.is_empty()
+    }
+
+    /// Whether `entries` still have the machine, its name and where it is as
+    /// here.
+    fn still_holds(&self, entries: &[Entry]) -> bool {
+        let at = |e: &Entry| (e.key(), e.name.clone(), e.address.clone(), e.user.clone());
+        entries.iter().any(|e| !e.removed && at(e) == at(self))
+    }
+
     /// Takes over what `entry`, of the same machine, says, as far as
     /// `says` allows. Whether the machine is in or taken out is settled by
     /// the times, whoever says it.
@@ -897,6 +911,19 @@ pub fn register() -> Vec<Entry> {
     entries
 }
 
+fn register_lock() -> Option<std::fs::File> {
+    let file = dir().ok()?.join("register.lock");
+    crate::platform::lock_file(&file, true).ok().flatten()
+}
+
+/// Acts on the register as it is now, while nobody changes it: a host taken
+/// from it is the machine it has, also if `imkr hosts add` or `rm` comes
+/// between. Nothing in `act` may ask ssh, which can take long.
+fn by_register<T>(act: impl FnOnce(&[Entry]) -> T) -> T {
+    let _lock = register_lock();
+    act(&register())
+}
+
 /// Changes the register under a lock: servers and `imkr ls --json` started
 /// by other machines write it at the same time.
 fn change_register(change: impl FnOnce(&mut Vec<Entry>)) -> Vec<Entry> {
@@ -908,9 +935,7 @@ fn change_register_noting(
     change: impl FnOnce(&mut Vec<Entry>),
 ) -> (Vec<Entry>, crate::pairing::Changes) {
     // Held until the end; without it the change goes ahead unlocked.
-    let _lock = dir()
-        .ok()
-        .and_then(|dir| crate::platform::lock_file(&dir.join("register.lock"), true).ok());
+    let _lock = register_lock();
     let before = stored_register();
     let mut entries = before.clone();
     heal_times(&mut entries, crate::persist::now());
@@ -1869,7 +1894,7 @@ fn may_be_host(
 }
 
 /// Which machine `name`, in any spelling, stands for by the register, and where
-/// that is; not another one with that name.
+/// that is; not another one with that name, nor for a name that says it itself.
 fn place_of<'a>(
     name: &str,
     entries: &'a [Entry],
@@ -1878,7 +1903,8 @@ fn place_of<'a>(
 ) -> Option<(&'a Entry, Route)> {
     entries
         .iter()
-        .filter(|e| folded(&e.name) == folded(name) && may_be_host(e, hosts, first))
+        .filter(|e| folded(&e.name) == folded(name) && !says_where(name))
+        .filter(|e| may_be_host(e, hosts, first))
         .find_map(|e| Some((e, route_of(e)?)))
 }
 
@@ -2415,19 +2441,105 @@ fn try_again(paired_at: u64, entry_at: u64, now: u64) -> u64 {
 /// Returns the register's machines that are not hosts here yet, to be
 /// offered with that said.
 pub fn settle() -> Vec<String> {
-    let entries = register();
-    let own_id = crate::protocol::machine_id();
-    let here = crate::protocol::machine_name();
+    let asked = ask_ssh();
+    let mut tried: BTreeMap<String, u64> = read_json(tried_file());
+    let to_try = by_register(|entries| follow(entries, &asked, &mut tried));
+    if !to_try.is_empty() {
+        let _ = write_json(tried_file(), &tried);
+    }
+    let threads: Vec<_> = to_try
+        .into_iter()
+        .map(|entry| {
+            std::thread::spawn(move || {
+                // One just taken out is told nothing any more.
+                let sessions = entry.still_holds(&register()).then(|| reach(&entry));
+                (sessions.flatten(), entry)
+            })
+        })
+        .collect();
+    for thread in threads {
+        if let Ok((Some(sessions), entry)) = thread.join() {
+            tried.remove(&entry.key());
+            // `imkr hosts add` or `rm` may have said otherwise meanwhile, and
+            // the other machine has the say in how long that was.
+            ask_ssh_of(&entry.name);
+            let taken = by_register(|entries| {
+                let free = entry.still_holds(entries) && is_free(&entry) && !is_here(&entry);
+                free.then(|| {
+                    take(&entry, true);
+                    Asked::now(&entry.name)
+                })
+            });
+            if let Some(asked) = taken {
+                learn_from(&asked, &sessions);
+            }
+        }
+    }
+    let _ = write_json(tried_file(), &tried);
+    register()
+        .into_iter()
+        .filter(|e| is_free(e) && e.is_another() && !is_here(e))
+        .map(|e| e.name)
+        .collect()
+}
+
+/// Asks ssh what it knows of the names in the register, for `follow`: the
+/// answers are kept for a while. Returns the names asked for.
+fn ask_ssh() -> std::collections::BTreeSet<String> {
+    let entries = register().into_iter();
+    entries
+        .filter(|e| !e.removed && e.is_another())
+        .filter(|e| host_name(&e.name).is_ok() || is_host(&e.name))
+        .map(|e| {
+            ask_ssh_of(&e.name);
+            e.name
+        })
+        .collect()
+}
+
+/// Asks ssh what it knows of `name`, so that nobody has to for the next minute
+/// (`by_register`).
+fn ask_ssh_of(name: &str) {
+    for answers in [&SSH_KNOWS, &SSH_NAMES] {
+        let mut answers = answers.lock_ok();
+        if answers
+            .get(name)
+            .is_some_and(|(at, _)| at.elapsed() + Duration::from_secs(60) > SSH_KNOWS_FOR)
+        {
+            answers.remove(name);
+        }
+    }
+    ssh_knows(name);
+    ssh_names(name);
+}
+
+/// Whether the machine of `entry` is a host here, by its name or another one.
+fn is_here(entry: &Entry) -> bool {
+    let ids = host_ids();
+    let known = crate::client::known_hosts();
+    known.iter().any(|host| {
+        *host == entry.name
+            || !entry.id.is_empty() && ids.get(host).is_some_and(|h| h.id == entry.id)
+    })
+}
+
+/// What `settle` does by the register alone, `entries`, which nobody changes
+/// meanwhile. A name ssh was not `asked` for is new: it waits for the next
+/// round. Returns the machines to try, noted in `tried`.
+fn follow(
+    entries: &[Entry],
+    asked: &std::collections::BTreeSet<String>,
+    tried: &mut BTreeMap<String, u64>,
+) -> Vec<Entry> {
     let ids = host_ids();
     let remembered = crate::client::remembered_hosts();
-    let mut tried: BTreeMap<String, u64> = read_json(tried_file());
     let now = crate::persist::now();
     let mut to_try = Vec::new();
     let paired = paired_at();
     let first = first_names();
     for entry in entries
         .iter()
-        .filter(|e| e.id != own_id && e.name != here && !e.name.is_empty())
+        .filter(|e| e.is_another() && (e.removed || asked.contains(&e.name)))
     {
         // The names this machine is known by here: its own, and the ones
         // the same id answered under.
@@ -2437,7 +2549,7 @@ pub fn settle() -> Vec<String> {
             let stands_for = |n: &str| ids.get(n).map_or("", |h| h.id.as_str());
             for name in remembered
                 .iter()
-                .filter(|n| goes_with(entry, n, stands_for(n), &entries))
+                .filter(|n| goes_with(entry, n, stands_for(n), entries))
             {
                 drop_host(name);
             }
@@ -2468,7 +2580,7 @@ pub fn settle() -> Vec<String> {
                     !routes().contains_key(&entry.name)
                         && !is_of_ssh(entry)
                         && !was_anothers(&entry.name, &entry.id)
-                        && is_only_one(entry, &entries)
+                        && is_only_one(entry, entries)
                         && first
                             .get(&folded(&entry.name))
                             .is_none_or(|owner| *owner == entry.id)
@@ -2495,51 +2607,14 @@ pub fn settle() -> Vec<String> {
             to_try.push(entry.clone());
         }
     }
-    if !to_try.is_empty() {
-        let _ = write_json(tried_file(), &tried);
-    }
-    let threads: Vec<_> = to_try
-        .into_iter()
-        .map(|entry| std::thread::spawn(move || (reach(&entry), entry)))
-        .collect();
-    for thread in threads {
-        if let Ok((Some(sessions), entry)) = thread.join() {
-            tried.remove(&entry.key());
-            // `imkr hosts add` or `rm` may have said otherwise meanwhile.
-            let still = |e: &Entry| {
-                !e.removed
-                    && (e.key(), &e.address, &e.user) == (entry.key(), &entry.address, &entry.user)
-            };
-            let added = crate::client::known_hosts().contains(&entry.name);
-            if !added && register().iter().any(still) {
-                take(&entry, true);
-                learn_from(&Asked::now(&entry.name), &sessions);
-            }
-        }
-    }
-    let _ = write_json(tried_file(), &tried);
-    let known = crate::client::known_hosts();
-    let ids = host_ids();
-    register()
-        .into_iter()
-        .filter(|e| is_free(e) && e.id != own_id && e.name != here && !e.name.is_empty())
-        .filter(|e| !known.contains(&e.name))
-        // Known under another name (added by hand).
-        .filter(|e| {
-            e.id.is_empty()
-                || !known
-                    .iter()
-                    .any(|n| ids.get(n).is_some_and(|h| h.id == e.id))
-        })
-        .map(|e| e.name)
-        .collect()
+    to_try
 }
 
 /// The user picked `name`, a machine of the register not reached yet, to
 /// start a session on: ssh is to reach it at the register's address
 /// unless it knows the name.
 pub fn reach_registered(name: &str) {
-    if says_where(name) || ssh_knows(name) || routes().contains_key(name) {
+    if ssh_knows(name) || routes().contains_key(name) {
         return;
     }
     if let Some((_, route)) = place_of(name, &register(), &hosts_with_ids(), &first_names()) {
@@ -3762,6 +3837,18 @@ mod tests {
         };
         let other = at("b1", "100.64.0.9");
         let own = at("c1", "100.64.0.2");
+        let named = |name: &str| {
+            let entries = [Entry {
+                name: name.into(),
+                ..own.clone()
+            }];
+            place_of(name, &entries, &[], &BTreeMap::new()).is_some()
+        };
+        assert!(named("carol"));
+        // Such a name leads somewhere already, whoever takes it.
+        for name in ["100.64.0.7", "localhost", &crate::protocol::machine_name()] {
+            assert!(!named(name), "{name}");
+        }
         assert_eq!(found(&[other.clone(), own]).as_deref(), Some("100.64.0.2"));
         assert_eq!(found(&[other, gone]), None);
     }
