@@ -1390,6 +1390,9 @@ fn a_machine_takes_only_what_is_held_for_it() {
     assert_eq!(taken(&other), [false, true, true, false]);
     // A host the user added that has not answered yet.
     let open = world("held-open", "attic", &[("attic", "")]);
+    // Even to the one first known by that name.
+    let names = open.dir.join("state/imkr/machines/names.json");
+    std::fs::write(names, serde_json::json!({ "attic": BOB }).to_string()).unwrap();
     assert_eq!(taken(&open), [false; 4]);
     // With a key set by hand it says itself who it is.
     let by_hand = world("held-hand", "q7-nas", &[("attic", BOB)]);
