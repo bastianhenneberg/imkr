@@ -598,9 +598,16 @@ fn a_file_goes_where_ssh_does() {
     // scp would take that login for the machine.
     let (asked, said) = copied("sly:x");
     assert!(
-        asked.is_empty() && said.contains("no login"),
+        asked.is_empty() && said.contains("cannot log in as"),
         "{asked} {said}"
     );
+    // A host here is the same machine with a login before it.
+    let state = world.dir.join("state/imkr");
+    let routes = serde_json::json!({ "nas": { "address": "100.64.0.7", "user": "me" } });
+    std::fs::write(state.join("host-routes.json"), routes.to_string()).unwrap();
+    std::fs::write(state.join("hosts"), "nas\n").unwrap();
+    let (asked, _) = copied("you@nas:x");
+    assert!(asked.ends_with(" brief.md you@100.64.0.7:x"), "{asked}");
     let (asked, said) = copied("lost:x");
     assert!(
         asked.is_empty() && said.contains("hosts add lost"),

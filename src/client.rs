@@ -800,11 +800,11 @@ pub fn remember_host(host: &str) {
 /// Forgets `host` again, with its address. False if it was not
 /// remembered.
 pub fn forget_host(host: &str) -> bool {
-    crate::machines::forget_route(host);
     let mut hosts = remembered_hosts();
     let before = hosts.len();
     hosts.retain(|h| h != host);
     if hosts.len() == before {
+        crate::machines::forget_route(host);
         return false;
     }
     if let Ok(path) = hosts_file() {
@@ -815,6 +815,8 @@ pub fn forget_host(host: &str) -> bool {
         };
         let _ = std::fs::write(path, text);
     }
+    // After the host: one without its address would be asked by its bare name.
+    crate::machines::forget_route(host);
     true
 }
 
@@ -2085,6 +2087,11 @@ pub fn restore_hive(name: &str, take: Option<&str>, agreed: &[String]) -> Result
             ));
             continue;
         };
+        // The name is the hive's word, which another machine may have given.
+        if let Err(why) = crate::machines::ssh_to(&host) {
+            report.push(format!("⇄ {why:#}"));
+            continue;
+        }
         remember_host(&host);
         let restored = remote_restore(&host, &machine.sessions);
         // It knows this machine from now on, a new one included.

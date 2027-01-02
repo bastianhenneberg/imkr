@@ -155,10 +155,19 @@ pub fn ssh_to(host: &str) -> Result<Vec<String>> {
 
 /// The address to go to for `host`, `None` if that is for ssh to say.
 fn way_to(host: &str) -> Result<Option<Route>> {
-    match routes().remove(host).filter(|_| !ssh_knows(host)) {
-        Some(route) => Ok(Some(route)),
-        None => registered_at(host),
+    let noted = |host: &str| routes().remove(host).filter(|_| !ssh_knows(host));
+    if let Some(route) = noted(host) {
+        return Ok(Some(route));
     }
+    // With a login of its own it is the same machine.
+    if let Some((login, name)) = host.rsplit_once('@')
+        && !is_host(host)
+        && let Some(route) = noted(name)
+    {
+        let user = login.to_owned();
+        return Ok(Some(Route { user, ..route }));
+    }
+    registered_at(host)
 }
 
 /// ssh asks the other side for a sign of life every 5 seconds and ends
@@ -1224,8 +1233,25 @@ pub fn register_remove(name: &str) -> (Vec<(String, String)>, crate::pairing::Ch
             });
         }
     });
-    // Their names are free again: someone here said so.
-    change_names(|names| names.retain(|_, id| *id != name && gone.iter().all(|(_, g)| g != id)));
+    // Their names are free again, for the next one at once: someone here said
+    // so. By themselves they still lead to any machine.
+    change_names(|names| {
+        let mut former = former_names();
+        names.retain(|known, id| {
+            let stays = *id != name && gone.iter().all(|(_, g)| g != id);
+            if !stays {
+                former.insert(
+                    known.clone(),
+                    Former {
+                        id: id.clone(),
+                        at: 0,
+                    },
+                );
+            }
+            stays
+        });
+        let _ = write_json(former_file(), &former);
+    });
     let entries = register();
     // `name` itself is the caller's to forget.
     let others = gone.iter().flat_map(|(_, id)| hosts_of(id));
@@ -1540,7 +1566,9 @@ fn held_by_another(
 
 /// Whether `entry` may become the host of its name here (`may_be_host`).
 fn is_free(entry: &Entry) -> bool {
-    may_be_host(entry, &hosts_with_ids(), &first_names()) && !is_of_ssh(entry)
+    may_be_host(entry, &hosts_with_ids(), &first_names())
+        && !is_of_ssh(entry)
+        && !was_anothers(&entry.name, &entry.id)
 }
 
 /// Whether the name of `entry` stands for a host of the user's ssh config, not
@@ -1633,21 +1661,16 @@ pub fn scp_to(host: &str) -> Result<(Vec<String>, String)> {
     } else {
         route.address
     };
-    // scp takes the first ":" for the end of the machine, and the login can be
-    // that machine's own word.
     if route.user.is_empty() {
         return Ok((options, to));
     }
-    if !is_login(&route.user) {
-        bail!("{} is no login", crate::plain::visible(&route.user));
+    // scp takes the first ":" for the end of the machine, and what has a "/"
+    // before it for a file here. The login can be that machine's own word.
+    if route.user.contains([':', '/', '[']) {
+        let user = crate::plain::visible(&route.user);
+        bail!("scp cannot log in as {user} there: give a login with `cp … LOGIN@{host}:…`");
     }
     Ok((options, format!("{}@{to}", route.user)))
-}
-
-/// Whether `user` is a plain login.
-fn is_login(user: &str) -> bool {
-    let plain = |c: char| c.is_ascii_alphanumeric() || "-_.+".contains(c);
-    !user.is_empty() && user.chars().all(plain)
 }
 
 /// Whether ssh may go to `name` without the user having asked for it: to a
@@ -1894,13 +1917,14 @@ fn speaks(
     };
     not_here(name)?;
     readable(name)?;
-    if let Some(login) = login
-        && (!is_login(login) || readable(login).is_err())
-    {
-        bail!(
-            "the login before the \"@\" in {} is none",
-            crate::plain::visible(host)
-        );
+    if let Some(login) = login {
+        let plain = |c: char| c.is_ascii_alphanumeric() || "-_.+".contains(c);
+        if login.is_empty() || !login.chars().all(plain) || readable(login).is_err() {
+            bail!(
+                "the login before the \"@\" in {} is none",
+                crate::plain::visible(host)
+            );
+        }
     }
     let proven = route.is_none_or(|route| route.address == known.paired);
     let another = |e: &Entry| !e.id.is_empty() && e.id != known.id && same(&e.name);
@@ -2075,6 +2099,14 @@ fn free_old_names(id: &str, theirs: &[Entry]) {
             let mut former = former_names();
             for name in gone {
                 names.remove(&name);
+                // One that only took it for a moment does not get what is for
+                // the one before.
+                if former
+                    .get(&name)
+                    .is_some_and(|its| its.id != id && its.counts())
+                {
+                    continue;
+                }
                 let id = id.to_owned();
                 former.insert(
                     name,
@@ -2288,6 +2320,7 @@ pub fn settle() -> Vec<String> {
                 _ => {
                     !routes().contains_key(&entry.name)
                         && !is_of_ssh(entry)
+                        && !was_anothers(&entry.name, &entry.id)
                         && is_only_one(entry, &entries)
                         && first
                             .get(&folded(&entry.name))

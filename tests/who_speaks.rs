@@ -1471,6 +1471,78 @@ fn a_name_given_up_is_not_the_next_ones_at_once() {
     let out = world.gated(&carol, &["msg", "--from", "claude@x:s/0", "0", "hello"]);
     let said = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(said.contains("imkr hosts add q8-nas"), "{said}");
+    // Nor does it get there by giving the name up again itself.
+    for (at, name) in ["carol", "q8-nas"].into_iter().enumerate() {
+        send();
+        let named =
+            serde_json::json!([{ "name": name, "id": carol, "at": now() + 10 + at as u64 }]);
+        tells(&world.dir, &carol, &named);
+        assert_eq!(taken(&carol), [false; 2], "as {name}");
+    }
+    assert_eq!(taken(BOB), [false, true]);
+}
+
+/// A host from the register takes the new name of its machine by itself, but
+/// not one that was another's until lately.
+#[test]
+fn a_host_takes_no_name_that_was_just_given_up() {
+    let (one, other) = ("e".repeat(32), "f".repeat(32));
+    let world = World::with("settled", &[], |dir| {
+        let entries = serde_json::json!([
+            { "name": "q8-nas", "id": one, "at": 1, "address": "100.64.0.5" },
+            { "name": "q9-nas", "id": "d".repeat(32), "at": 1, "address": "100.64.0.7" },
+            { "name": "zeta", "id": other, "at": 1, "address": "100.64.0.6" },
+        ]);
+        known_here(
+            dir,
+            &entries,
+            &[("carol", &one), ("q9-nas", ""), ("zed", &other)],
+        );
+        let machines = dir.join("state/imkr/machines");
+        let ids = serde_json::json!({
+            "carol": { "id": one, "from_register": true },
+            "zed": { "id": other, "from_register": true },
+        });
+        std::fs::write(machines.join("ids.json"), ids.to_string()).unwrap();
+        let former = serde_json::json!({
+            "q8-nas": { "id": BOB, "at": now() }, "q9-nas": { "id": BOB, "at": now() },
+        });
+        std::fs::write(machines.join("former-names.json"), former.to_string()).unwrap();
+    });
+    let hosts = || std::fs::read_to_string(world.dir.join("state/imkr/hosts")).unwrap();
+    until("the other one has its new name", || {
+        hosts().contains("zeta")
+    });
+    assert!(
+        hosts().contains("carol") && !hosts().contains("q8-nas"),
+        "{}",
+        hosts()
+    );
+    // Nor does one the user added get the address of the next machine.
+    let routes = world.dir.join("state/imkr/host-routes.json");
+    let routes = std::fs::read_to_string(routes).unwrap();
+    assert!(!routes.contains("100.64.0.7"), "{routes}");
+}
+
+/// The host kept the first name of a machine that has another one now. Once
+/// taken out, that name leads to any machine.
+#[test]
+fn the_name_of_a_host_taken_out_is_not_given_to_ssh() {
+    let world = World::with("out-bare", &[], |dir| {
+        let entries = serde_json::json!([
+            { "name": "bob", "id": BOB, "at": 1, "address": "100.64.0.5" },
+        ]);
+        known_here(dir, &entries, &[("q7-nas", BOB)]);
+        let routes = serde_json::json!({ "q7-nas": { "address": "100.64.0.5" } });
+        let file = dir.join("state/imkr/host-routes.json");
+        std::fs::write(file, routes.to_string()).unwrap();
+        tells(dir, BOB, &serde_json::json!([]));
+    });
+    world.imkr(&["hosts", "rm", "q7-nas"]);
+    let said = world.imkr(&["msg", "q7-nas:s/0", "hello"]);
+    assert!(said.contains("queued for q7-nas:s/0"), "{said}");
+    let asked = std::fs::read_to_string(world.dir.join("ls.asked")).unwrap_or_default();
+    assert!(!asked.contains(" q7-nas "), "{asked}");
 }
 
 /// The host of a machine taken out by its id stood for the next one of that
@@ -2467,6 +2539,23 @@ fn a_hive_reaches_no_machine_unknown_here_unasked() {
     );
     world.typed(&["hive", "restore", "theirs"], "y\n");
     assert!(reached("prod", "hive start"));
+    // By a name that another machine gave up not even then.
+    let saves = world.dir.join("state/imkr/saves");
+    let theirs = std::fs::read_to_string(saves.join("theirs.json")).unwrap();
+    let other = theirs
+        .replace("\"prod\"", "\"q8-nas\"")
+        .replace(BOB, &"d".repeat(32));
+    std::fs::write(saves.join("other.json"), other).unwrap();
+    let former = serde_json::json!({ "q8-nas": { "id": BOB, "at": now() } });
+    let machines = world.dir.join("state/imkr/machines");
+    std::fs::write(machines.join("former-names.json"), former.to_string()).unwrap();
+    let said = world.typed(&["hive", "restore", "other"], "y\n");
+    let hosts = std::fs::read_to_string(world.dir.join("state/imkr/hosts")).unwrap();
+    assert!(said.contains("imkr hosts add q8-nas"), "{said}");
+    assert!(
+        !hosts.contains("q8-nas") && !reached("q8-nas", ""),
+        "{hosts}"
+    );
 }
 
 /// Agents started here later would send what they work on to the server of a
