@@ -565,6 +565,40 @@ fn a_paired_machine_goes_on_to_no_third_one() {
     });
 }
 
+/// A file for a machine that only the register knows, or that has an address
+/// noted here, went to whatever else has its name: scp got that one (#2105).
+#[test]
+fn a_file_goes_where_ssh_does() {
+    let world = World::new("copies", "");
+    std::fs::write(world.dir.join("brief.md"), "Look at it.\n").unwrap();
+    let machines = world.dir.join("state/imkr/machines");
+    std::fs::create_dir_all(&machines).unwrap();
+    let register = serde_json::json!([
+        { "name": "nas", "id": "b".repeat(32), "at": 1, "address": "100.64.0.5", "user": "me" },
+        { "name": "near", "id": "c".repeat(32), "at": 1, "address": "fe80::5" },
+        { "name": "lost", "id": "d".repeat(32), "at": 1 },
+    ]);
+    std::fs::write(machines.join("register.json"), register.to_string()).unwrap();
+    let copied = |to: &str| {
+        let _ = std::fs::remove_file(world.dir.join("asked"));
+        let mut imkr = world.command(env!("CARGO_BIN_EXE_imkr"));
+        imkr.args(["cp", "brief.md", to]).current_dir(&world.dir);
+        let out = imkr.stdin(Stdio::null()).output().unwrap();
+        (world.asked().trim().to_owned(), err(&out))
+    };
+    let (asked, _) = copied("nas:x");
+    assert!(asked.ends_with(" brief.md me@100.64.0.5:x"), "{asked}");
+    assert!(!asked.contains(" -l "), "{asked}");
+    let (asked, _) = copied("near:x");
+    assert!(asked.ends_with(" brief.md [fe80::5]:x"), "{asked}");
+    assert_eq!(copied("far:x").0, "-rp brief.md far:x");
+    let (asked, said) = copied("lost:x");
+    assert!(
+        asked.is_empty() && said.contains("hosts add lost"),
+        "{asked} {said}"
+    );
+}
+
 /// An `imkr remote` that an older imkr started for a paired machine keeps
 /// the gate's mark when it replaces itself: the phones here reached no other
 /// machine through it any more.

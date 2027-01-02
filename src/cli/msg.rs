@@ -57,13 +57,23 @@ pub fn cp(args: &[String]) -> Result<()> {
         bail!("usage: imkr cp SOURCE… DEST   (machine:path, or @pane for its directory)");
     }
     let mut remote = false;
+    let mut options = Vec::new();
     let mut resolved = Vec::new();
+    // Where ssh goes for that machine scp goes too.
+    let mut at = |host: &str, path: &str| -> Result<String> {
+        let (its, host) = crate::machines::scp_to(host)?;
+        options.extend(its);
+        Ok(format!("{host}:{path}"))
+    };
     for arg in args {
         let Some(address) = arg.strip_prefix('@') else {
-            remote |= arg
-                .split_once(':')
-                .is_some_and(|(host, _)| !host.contains('/'));
-            resolved.push(arg.clone());
+            match arg.split_once(':').filter(|(host, _)| !host.contains('/')) {
+                Some((host, path)) => {
+                    remote = true;
+                    resolved.push(at(host, path)?);
+                }
+                None => resolved.push(arg.clone()),
+            }
             continue;
         };
         // `@api/claude:sub/path`: below the pane's directory.
@@ -79,17 +89,14 @@ pub fn cp(args: &[String]) -> Result<()> {
         match machine {
             Some(host) => {
                 remote = true;
-                resolved.push(format!("{host}:{path}"));
+                resolved.push(at(&host, &path)?);
             }
             None => resolved.push(path),
         }
     }
-    if remote {
-        crate::machines::refuse_past_the_gate("another machine")?;
-    }
     let program = if remote { "scp" } else { "cp" };
     let mut command = std::process::Command::new(program);
-    command.arg("-rp").args(&resolved);
+    command.arg("-rp").args(&options).args(&resolved);
     eprintln!("{program} -rp {}", resolved.join(" "));
     let status = command
         .status()

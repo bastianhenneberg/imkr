@@ -430,7 +430,7 @@ counts once it answers, or pair the two.</p>
 the address noted for that machine, and imkr says so: if you meant another machine that has this name in
 the DNS, <code>imkr hosts add NAME ADDRESS</code> it. With no address ssh is not started, a message waits in <code>imkr
 outbox</code> and imkr says that too. A name a machine had before counts the same, and what waits under it is
-handed to that machine under its new one. Any other name you type goes to
+handed to that machine under its new one. <code>imkr cp</code> goes where ssh does. Any other name you type goes to
 ssh as it is. What the agents of a session report to a
 pane on a machine that is not known like this waits in the outbox too. It waits 24 hours, for the machine
 to ask for it. What a paired machine can still have this one do is try a machine it introduces, at the IP

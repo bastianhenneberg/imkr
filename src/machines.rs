@@ -1561,6 +1561,28 @@ pub fn note_way(name: &str) {
     }
 }
 
+/// What scp is given for `host`, as ssh is (`ssh_to`): its options, and what
+/// stands before the ":". The user's own name for it as it is.
+pub fn scp_to(host: &str) -> Result<(Vec<String>, String)> {
+    let mut options = ssh_to(host)?;
+    let to = options.pop().unwrap_or_default();
+    if to == host {
+        return Ok((Vec::new(), to));
+    }
+    options.pop(); // "--"
+    // scp takes `-l` for a limit.
+    let login = options.iter().position(|option| option == "-l");
+    let login = login.map_or_else(String::new, |at| {
+        options.drain(at..at + 2).next_back().unwrap_or_default() + "@"
+    });
+    let to = if to.contains(':') {
+        format!("[{to}]")
+    } else {
+        to
+    };
+    Ok((options, login + &to))
+}
+
 /// Whether ssh may go to `name` without the user having asked for it: to a
 /// host here, or where the register has the machine of that name. Any other
 /// may lead to a machine of the user's that is no business of imkr's (#2105).

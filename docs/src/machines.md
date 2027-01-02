@@ -272,7 +272,7 @@ The same goes for what you send. `imkr msg NAME:…` or `--host NAME` with a nam
 the address noted for that machine, and imkr says so: if you meant another machine that has this name in
 the DNS, `imkr hosts add NAME ADDRESS` it. With no address ssh is not started, a message waits in `imkr
 outbox` and imkr says that too. A name a machine had before counts the same, and what waits under it is
-handed to that machine under its new one. Any other name you type goes to
+handed to that machine under its new one. `imkr cp` goes where ssh does. Any other name you type goes to
 ssh as it is. What the agents of a session report to a
 pane on a machine that is not known like this waits in the outbox too. It waits 24 hours, for the machine
 to ask for it. What a paired machine can still have this one do is try a machine it introduces, at the IP
