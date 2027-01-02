@@ -102,7 +102,6 @@ impl Conn {
     /// the default one there, started if needed with `start`. Asks for a
     /// password or host key on the terminal if ssh must.
     pub fn remote(host: &str, session: Option<&str>, start: bool) -> Result<Self> {
-        crate::machines::say_where(host);
         let patience = crate::machines::patience(host);
         let conn = Conn::through(proxy_on(host, session, start, patience)?, None).map_err(|e| {
             match &e {
@@ -116,7 +115,6 @@ impl Conn {
                 _ => anyhow::anyhow!("could not reach imkr on {host}: {e}"),
             }
         })?;
-        crate::machines::note_way(host);
         remember_host(host);
         Ok(conn)
     }
@@ -789,6 +787,7 @@ pub fn remember_host(host: &str) {
     if hosts.iter().any(|h| h == host) {
         return;
     }
+    crate::machines::note_way(host);
     hosts.push(host.to_owned());
     if let Ok(path) = hosts_file() {
         if let Some(dir) = path.parent() {

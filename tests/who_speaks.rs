@@ -1390,10 +1390,14 @@ fn a_machine_takes_only_what_is_held_for_it() {
     assert_eq!(taken(&other), [false, true, true, false]);
     // A host the user added that has not answered yet.
     let open = world("held-open", "attic", &[("attic", "")]);
-    // Even to the one first known by that name.
+    // Even to the one first known by that name, however it is written.
     let names = open.dir.join("state/imkr/machines/names.json");
     std::fs::write(names, serde_json::json!({ "attic": BOB }).to_string()).unwrap();
     assert_eq!(taken(&open), [false; 4]);
+    let spelled = world("held-case", "ATTIC", &[("attic", "")]);
+    let names = spelled.dir.join("state/imkr/machines/names.json");
+    std::fs::write(names, serde_json::json!({ "attic": BOB }).to_string()).unwrap();
+    assert_eq!(taken(&spelled), [false; 4]);
     // With a key set by hand it says itself who it is.
     let by_hand = world("held-hand", "q7-nas", &[("attic", BOB)]);
     let out = by_hand.imkr(&["outbox", "take", "q7-nas"]);
@@ -1425,6 +1429,93 @@ fn what_is_for_the_former_name_of_a_machine_goes_to_no_other_one() {
     assert!(out.contains("the answer"), "{out}");
 }
 
+/// The next machine that takes the name gets nothing of it, and the one that
+/// had it no more than what is for its last one.
+#[test]
+fn a_name_given_up_is_not_the_next_ones_at_once() {
+    let carol = "c".repeat(32);
+    let world = World::with("given-up", &[], |dir| {
+        let entries = serde_json::json!([
+            { "name": "q7-nas", "id": BOB, "at": 1, "address": "100.64.0.5" },
+            { "name": "carol", "id": carol, "at": 1, "address": "100.64.0.9" },
+        ]);
+        known_here(dir, &entries, &[]);
+    });
+    for (at, name) in ["q8-nas", "bob"].into_iter().enumerate() {
+        let renamed = serde_json::json!([{ "name": name, "id": BOB, "at": now() + at as u64 }]);
+        tells(&world.dir, BOB, &renamed);
+    }
+    let taken = |login: &str| {
+        let out = world.gated(login, &["outbox", "take", "x"]);
+        let out = String::from_utf8_lossy(&out.stdout).into_owned();
+        ["q7-nas", "q8-nas"].map(|to| out.contains(&format!("for {to}")))
+    };
+    let send = || {
+        for to in ["q7-nas", "q8-nas"] {
+            let said = world.imkr(&["msg", &format!("{to}:s/0"), &format!("for {to}")]);
+            assert!(said.contains(&format!("queued for {to}:s/0")), "{said}");
+        }
+    };
+    send();
+    assert_eq!(taken(&carol), [false; 2]);
+    let took = serde_json::json!([{ "name": "q8-nas", "id": carol, "at": now() + 9 }]);
+    tells(&world.dir, &carol, &took);
+    send();
+    let asked = std::fs::read_to_string(world.dir.join("ls.asked")).unwrap_or_default();
+    assert!(!asked.contains("-nas "), "{asked}");
+    let sent = |line: &str| line.contains("100.64.0.9 ") && line.contains(" msg ");
+    assert!(!asked.lines().any(sent), "{asked}");
+    assert_eq!(taken(&carol), [false; 2]);
+    assert_eq!(taken(BOB), [false, true]);
+    // Nor do its agents write here under it.
+    let out = world.gated(&carol, &["msg", "--from", "claude@x:s/0", "0", "hello"]);
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(said.contains("imkr hosts add q8-nas"), "{said}");
+}
+
+/// The host of a machine taken out by its id stood for the next one of that
+/// name, and was asked by the bare name until the register was gone through.
+#[test]
+fn the_next_machine_of_a_name_is_reached_at_its_own_address() {
+    for (session, address, stays) in [("next", "100.64.0.9", true), ("next-none", "", false)] {
+        let other = "e".repeat(32);
+        let world = World::with(session, &[], |dir| {
+            let entries = serde_json::json!([
+                { "name": "beta", "id": BOB, "at": 1, "address": "100.64.0.5" },
+                { "name": "beta", "id": other, "at": 1, "address": address },
+            ]);
+            known_here(dir, &entries, &[("beta", BOB)]);
+            let routes = serde_json::json!({ "beta": { "address": "100.64.0.5" } });
+            let file = dir.join("state/imkr/host-routes.json");
+            std::fs::write(file, routes.to_string()).unwrap();
+        });
+        world.imkr(&["hosts", "rm", BOB]);
+        let state = world.dir.join("state/imkr");
+        let read = |file: &str| std::fs::read_to_string(state.join(file)).unwrap_or_default();
+        assert_eq!(read("hosts").contains("beta"), stays, "{session}");
+        let routes = read("host-routes.json");
+        assert_eq!(routes.contains("100.64.0.9"), stays, "{routes}");
+    }
+}
+
+/// A host added with its address stands for no machine until it answers, also
+/// if the register has one of that name.
+#[test]
+fn a_new_host_with_an_address_has_its_name_to_itself() {
+    let world = World::with("new-host", &[], |dir| {
+        let entries = serde_json::json!([
+            { "name": "beta", "id": BOB, "at": 1 },
+        ]);
+        known_here(dir, &entries, &[]);
+        tells(dir, BOB, &serde_json::json!([]));
+    });
+    let names = world.dir.join("state/imkr/machines/names.json");
+    let names = || std::fs::read_to_string(&names).unwrap();
+    assert!(names().contains("\"beta\""), "{}", names());
+    world.imkr(&["hosts", "add", "beta", "100.64.0.2"]);
+    assert!(!names().contains("\"beta\""), "{}", names());
+}
+
 /// A machine of the register the user opens is a host from then on. Without
 /// the way there it was asked by its bare name every few seconds.
 #[test]
@@ -1443,6 +1534,13 @@ fn a_machine_opened_by_its_name_stays_where_the_register_has_it() {
     let routes = read("host-routes.json");
     let _ = client.kill();
     let _ = client.wait();
+    // Until then the user is told where that is.
+    let mut ls = command(&world.dir, env!("CARGO_BIN_EXE_imkr"));
+    let _ = std::fs::write(state.join("hosts"), "");
+    let _ = std::fs::write(state.join("host-routes.json"), "{}");
+    let said = ls.args(["--host", "q7-nas", "ls"]).output().unwrap().stderr;
+    let said = String::from_utf8_lossy(&said).into_owned();
+    assert!(said.contains("the machine at 100.64.0.5"), "{said}");
     assert!(
         routes.contains("q7-nas") && routes.contains("100.64.0.5"),
         "{routes}"
@@ -1462,6 +1560,12 @@ fn what_is_for_a_name_from_the_register_waits_for_that_machine() {
     assert!(said.contains("imkr hosts add q7-nas"), "{said}");
     let asked = || std::fs::read_to_string(world.dir.join("ls.asked")).unwrap_or_default();
     assert!(!asked().contains(" q7-nas "), "{}", asked());
+    // In the moment it takes another name the old one is not noted as such yet.
+    let names = world.dir.join("state/imkr/machines/names.json");
+    std::fs::write(names, serde_json::json!({ "q6-nas": BOB }).to_string()).unwrap();
+    let said = world.imkr(&["msg", "q6-nas:x/0", "hello"]);
+    assert!(said.contains("queued for q6-nas:x/0"), "{said}");
+    assert!(!asked().contains(" q6-nas "), "{}", asked());
     // A name only the user says is theirs to know.
     let mut msg = command(&world.dir, env!("CARGO_BIN_EXE_imkr"));
     msg.args(["msg", "prod:x/0", "hello"]).output().unwrap();

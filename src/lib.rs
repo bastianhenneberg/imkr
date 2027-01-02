@@ -699,6 +699,9 @@ fn run() -> Result<()> {
     }
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let Placed { host, session } = take_placed(&mut args)?;
+    if let Some(host) = &host {
+        machines::say_where(host);
+    }
     // SAFETY: nothing else runs yet, no thread can read the environment
     // while it changes.
     unsafe { cli::follow_codex(&args)? };

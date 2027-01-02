@@ -81,11 +81,16 @@ pub fn hosts(args: &[String]) -> Result<()> {
                     route = crate::machines::login_route(&id, route.user)?;
                 }
             }
+            let typed = std::env::var_os(crate::pairing::GATED_ENV).is_none();
+            let open = typed && !route.address.is_empty();
             crate::machines::register_add(name, &route)?;
             if !route.address.is_empty() {
                 crate::machines::remember_route(name, route);
             }
             client::remember_host(name);
+            if open {
+                crate::machines::open_name(name);
+            }
             Ok(())
         }
         [cmd, name] if cmd == "rm" => remove_host(name),
