@@ -372,6 +372,56 @@ mod tests {
         }
     }
 
+    /// Written faster than it is unpacked, looked at meanwhile, and however
+    /// that falls out: what was written last is what is seen in the end.
+    #[test]
+    fn the_last_of_many_pictures_is_seen_in_the_end() {
+        let (screen, _told) = screen();
+        for round in 0..60_u8 {
+            for value in [round, 255 - round] {
+                let side = 64 + 8 * usize::from(round % 16);
+                let data = BASE64_STANDARD.encode(vec![value; side * side * 3]);
+                let id = value % 3 + 1;
+                let sent = format!(
+                    "\x1b_Ga=t,i={id},f=24,s={side},v={side};{data}\x1b\\\x1b_Ga=d\x1b\\\
+                     \x1b_Ga=p,i={id},p=1,c=2,r=1,C=1\x1b\\"
+                );
+                written(&screen, sent.as_bytes());
+                let _ = screen.pictures();
+            }
+            let last = 255 - round;
+            let until = Instant::now() + Duration::from_secs(20);
+            loop {
+                let pictures = screen.pictures();
+                let seen = pictures.first().map(|(_, shown)| match shown {
+                    Shown::Picture(picture) => picture.as_bytes(0).unwrap()[0],
+                    Shown::Refused(why) => panic!("{why:?}"),
+                });
+                if seen == Some(last) {
+                    break;
+                }
+                assert!(Instant::now() < until, "round {round}: {seen:?}");
+                std::thread::yield_now();
+            }
+        }
+    }
+
+    /// A window that is closed leaves no thread and no pictures behind.
+    #[test]
+    fn what_unpacks_ends_with_the_screen() {
+        let (screen, _told) = screen();
+        let data = BASE64_STANDARD.encode(vec![7; 3]);
+        let sent = format!("\x1b_Ga=T,i=1,f=24,s=1,v=1,c=2,r=1;{data}\x1b\\");
+        written(&screen, sent.as_bytes());
+        let seen = Arc::downgrade(&screen.seen);
+        drop(screen);
+        let until = Instant::now() + Duration::from_secs(5);
+        while seen.strong_count() > 0 {
+            assert!(Instant::now() < until, "it is still held");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn a_picture_is_taken_out_of_what_is_written() {
         let (screen, _told) = screen();
