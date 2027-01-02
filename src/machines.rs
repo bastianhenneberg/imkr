@@ -1234,12 +1234,16 @@ pub fn register_remove(name: &str) -> (Vec<(String, String)>, crate::pairing::Ch
         }
     });
     // Their names are free again, for the next one at once: someone here said
-    // so. By themselves they still lead to any machine.
+    // so. By themselves they still lead to any machine. Taken out by its id, one
+    // leaves a name that another gave up just now to that other.
     change_names(|names| {
         let mut former = former_names();
         names.retain(|known, id| {
             let stays = *id != name && gone.iter().all(|(_, g)| g != id);
-            if !stays {
+            let of_another = former
+                .get(known)
+                .is_some_and(|its| its.id != *id && its.counts() && *known != folded(name));
+            if !stays && !of_another {
                 former.insert(
                     known.clone(),
                     Former {
@@ -1806,8 +1810,9 @@ pub fn is_held_for(id: &str) -> Result<impl Fn(&str) -> bool + use<>> {
         if is_address(&name) {
             bail!("{name} is an address, and the machine there may be another one");
         }
+        // Also if it is a host in another spelling.
         let taken = |(host, its): &(String, String)| *host == folded(&name) && its != id;
-        if !hosts.contains(&name) && (others.iter().any(taken) || ssh_names(&name)) {
+        if others.iter().any(taken) || !hosts.contains(&name) && ssh_names(&name) {
             bail!("{name} is a host of the user here, and may be another machine");
         }
         if !hosts.contains(&name) && was_anothers(&name, id) {
@@ -1820,18 +1825,21 @@ pub fn is_held_for(id: &str) -> Result<impl Fn(&str) -> bool + use<>> {
         Err(why) if hosts.is_empty() => return Err(why),
         Err(_) => Vec::new(),
     };
-    // What was put there under the name it had before: only the last one, or a
-    // machine could collect names by taking one after the other.
+    names.extend(name_before(id, &others));
+    Ok(move |to: &str| names.contains(&folded(to)) || hosts.iter().any(|host| host == to))
+}
+
+/// The name, `folded`, that the machine `id` had before, if what was sent to it
+/// still is for that one: only the last, or a machine could collect names by
+/// taking one after the other.
+fn name_before(id: &str, hosts: &[(String, String)]) -> Option<String> {
     let entries = register();
     let last = former_names().into_iter().filter(|(_, its)| its.id == id);
-    if let Some((name, its)) = last.max_by_key(|(_, its)| its.at)
-        && !is_address(&name)
-        && !others.iter().any(|(host, _)| *host == name)
-        && (its.counts() || !entries.iter().any(|e| folded(&e.name) == name))
-    {
-        names.push(name);
-    }
-    Ok(move |to: &str| names.contains(&folded(to)) || hosts.iter().any(|host| host == to))
+    let (name, its) = last.max_by_key(|(_, its)| its.at)?;
+    let is_its = !is_address(&name)
+        && !hosts.iter().any(|(host, _)| *host == name)
+        && (its.counts() || !entries.iter().any(|e| folded(&e.name) == name));
+    is_its.then_some(name)
 }
 
 /// The same for a machine that logs in with a key set by hand and says it is
@@ -2125,21 +2133,20 @@ fn note_paired(host: &str, address: &str) {
 }
 
 /// The names, `folded`, by which what is sent from here is for the machine `id`:
-/// of its hosts, those it was first known by, and those it gave up, until they
-/// are another one's.
+/// of its hosts, those it was first known by, and the one it had before, but
+/// none that are another one's.
 pub fn names_of(id: &str) -> Vec<String> {
     let (hosts, first) = (hosts_with_ids(), first_names());
     let of_hosts = hosts.iter().filter(|(_, its)| its == id);
     let of_hosts = of_hosts.map(|(name, _)| name.clone());
     let known = first.iter().filter(|(_, its)| *its == id);
     let known = known.map(|(name, _)| name.clone());
-    let former = former_names().into_iter();
-    let former = former
-        .filter(|(name, its)| its.id == id && (its.counts() || !first.contains_key(name)))
-        .map(|(name, _)| name);
-    let of_another = |name: &String| hosts.iter().any(|(h, its)| h == name && its != id);
+    let of_another = |name: &String| {
+        hosts.iter().any(|(h, its)| h == name && its != id) || was_anothers(name, id)
+    };
     of_hosts
-        .chain(known.chain(former).filter(|name| !of_another(name)))
+        .chain(known.filter(|name| !of_another(name)))
+        .chain(name_before(id, &hosts))
         .collect()
 }
 

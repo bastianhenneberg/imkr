@@ -1407,6 +1407,11 @@ fn a_machine_takes_only_what_is_held_for_it() {
     let names = spelled.dir.join("state/imkr/machines/names.json");
     std::fs::write(names, serde_json::json!({ "attic": BOB }).to_string()).unwrap();
     assert_eq!(taken(&spelled), [false; 4]);
+    // Nor if it is a host here itself, in another spelling.
+    let both = world("held-both", "ATTIC", &[("ATTIC", BOB), ("attic", "")]);
+    let names = both.dir.join("state/imkr/machines/names.json");
+    std::fs::write(names, serde_json::json!({ "attic": BOB }).to_string()).unwrap();
+    assert_eq!(taken(&both), [false; 4]);
     // With a key set by hand it says itself who it is.
     let by_hand = world("held-hand", "q7-nas", &[("attic", BOB)]);
     let out = by_hand.imkr(&["outbox", "take", "q7-nas"]);
@@ -1670,13 +1675,13 @@ fn what_waits_for_a_machine_taken_out_is_dropped() {
             ]);
             known_here(dir, &entries, &[("q9-nas", &dora)]);
             let machines = dir.join("state/imkr/machines");
-            // bob was q6-nas, and long ago what now are two other ones.
+            // bob was q6-nas, and before that what now are two other ones.
             let former = serde_json::json!({
-                "q6-nas": { "id": BOB, "at": now() },
-                "carol": { "id": BOB, "at": 1 },
-                "q9-nas": { "id": BOB, "at": now() },
+                "q6-nas": { "id": BOB, "at": now() }, "carol": { "id": BOB, "at": 1 },
             });
             std::fs::write(machines.join("former-names.json"), former.to_string()).unwrap();
+            let first = serde_json::json!({ "q9-nas": BOB });
+            std::fs::write(machines.join("names.json"), first.to_string()).unwrap();
             tells(dir, &carol, &serde_json::json!([]));
         });
         held_here(&world, &["q7-nas", "q6-nas", "carol", "q9-nas"]);
@@ -1694,6 +1699,33 @@ fn what_waits_for_a_machine_taken_out_is_dropped() {
         assert_eq!(takes(&world, &carol, &["q7-nas"]), [true]);
         assert_eq!(takes(&world, &dora, &["q9-nas"]), [true]);
     }
+}
+
+/// A machine that took a name bob gave up just now is taken out by its id: what
+/// waits for bob is not dropped with it, nor the next one's.
+#[test]
+fn what_waits_for_another_machine_is_not_dropped() {
+    let (carol, dora) = ("c".repeat(32), "d".repeat(32));
+    let world = World::with("drop-none", &[], |dir| {
+        let entries = serde_json::json!([
+            { "name": "bob", "id": BOB, "at": 1 },
+            { "name": "q7-nas", "id": carol, "at": 1 },
+            { "name": "dora", "id": dora, "at": 1 },
+        ]);
+        known_here(dir, &entries, &[]);
+        let machines = dir.join("state/imkr/machines");
+        let former = serde_json::json!({ "q7-nas": { "id": BOB, "at": now() } });
+        std::fs::write(machines.join("former-names.json"), former.to_string()).unwrap();
+        let first = serde_json::json!({ "bob": BOB, "q7-nas": carol, "dora": dora });
+        std::fs::write(machines.join("names.json"), first.to_string()).unwrap();
+    });
+    held_here(&world, &["q7-nas"]);
+    let said = world.imkr(&["hosts", "rm", &carol]);
+    assert!(!said.contains("dropped"), "{said}");
+    let took = serde_json::json!([{ "name": "q7-nas", "id": dora, "at": now() + 1 }]);
+    tells(&world.dir, &dora, &took);
+    assert_eq!(takes(&world, &dora, &["q7-nas"]), [false]);
+    assert_eq!(takes(&world, BOB, &["q7-nas"]), [true]);
 }
 
 /// A name its machine gave up is for it no more once it is another one's: a
