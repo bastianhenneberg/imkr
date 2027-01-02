@@ -28,7 +28,7 @@ use crate::keys::Alt;
 use crate::mouse;
 use crate::mouse::{Cells, Wheel};
 use crate::palette::Palette;
-use crate::pictures::{self, Place, Refused};
+use crate::pictures::{Place, Shown};
 use crate::runs::{self, Drawn, Row, Span};
 use crate::screen::{Room, Screen, Told};
 use crate::settings::{self, Settings};
@@ -639,14 +639,18 @@ struct Picture {
     times: Option<Rc<RefCell<Times>>>,
 }
 
-/// `why` there is no picture, as a screen of one row and `cols` columns.
-fn note(why: Refused, cols: u16) -> Parser {
+/// Why there is no picture, if so, as a screen of one row and `cols`
+/// columns.
+fn note(shown: &Shown, cols: u16) -> Option<Parser> {
+    let Shown::Refused(why) = shown else {
+        return None;
+    };
     let mut row = Parser::new(1, cols.max(1), 0);
     // Clear of the frame.
     let room = usize::from(cols).saturating_sub(2);
     let said: String = why.says().chars().take(room).collect();
     row.process(format!(" {said}").as_bytes());
-    row
+    Some(row)
 }
 
 impl Picture {
@@ -674,18 +678,11 @@ impl Picture {
             (rows, cursor, hidden, cols, drawn)
         });
         let pictures = self.screen.pictures();
-        let pictures: Vec<(Place, pictures::Shown, Row)> = pictures
+        let pictures: Vec<(Place, Shown, Option<Row>)> = pictures
             .into_iter()
             .map(|(place, shown)| {
-                let why = match &shown {
-                    pictures::Shown::Picture(_) => Refused::Broken,
-                    pictures::Shown::Refused(why) => *why,
-                };
-                (
-                    place,
-                    shown,
-                    line(&note(why, place.cols.min(cols)), 0, None),
-                )
+                let note = note(&shown, place.cols.min(cols));
+                (place, shown, note.map(|note| line(&note, 0, None)))
             })
             .collect();
         let composed = self.composed.as_deref();
@@ -704,7 +701,7 @@ impl Picture {
         };
         window.with_content_mask(Some(all), |window| {
             for (place, shown, note) in &pictures {
-                self.paint_picture(*place, shown, note, origin, &fonts, window);
+                self.paint_picture(*place, shown, note.as_ref(), origin, &fonts, window);
             }
         });
         // Without the keyboard the cursor is a frame.
@@ -732,12 +729,12 @@ impl Picture {
         cursor
     }
 
-    /// `note` instead in a frame if there is no picture to paint.
+    /// A frame instead, with `note`, if there is no picture to paint.
     fn paint_picture(
         &self,
         place: Place,
-        shown: &pictures::Shown,
-        note: &Row,
+        shown: &Shown,
+        note: Option<&Row>,
         origin: Point<Pixels>,
         fonts: &Fonts,
         window: &mut Window,
@@ -751,7 +748,7 @@ impl Picture {
                 along(cell.height, place.rows),
             ),
         );
-        if let pictures::Shown::Picture(picture) = shown {
+        if let Shown::Picture(picture) = shown {
             let picture = Arc::clone(picture);
             let painted = window.paint_image(room, room, Corners::default(), picture, 0, false);
             if painted.is_ok() {
@@ -764,7 +761,9 @@ impl Picture {
             colour(self.palette.0.sixteen[8]),
             BorderStyle::Solid,
         ));
-        self.paint_row(note, room.origin, fonts, window);
+        if let Some(note) = note {
+            self.paint_row(note, room.origin, fonts, window);
+        }
     }
 
     /// Over what the session has in `room`: `row`, which is `text`, without
@@ -1003,8 +1002,9 @@ fn paint_glyph(
 
 #[cfg(test)]
 mod tests {
-    use super::{LONGEST_TITLE, PATIENCE, TITLE, View, uncoloured, window_title};
+    use super::{LONGEST_TITLE, PATIENCE, TITLE, View, note, uncoloured, window_title};
     use crate::FIRST_ROOM;
+    use crate::pictures::{Refused, Shown};
     use crate::screen::{Screen, Told};
     use crate::settings::Settings;
     use futures::channel::mpsc::{UnboundedSender, unbounded};
@@ -1015,6 +1015,17 @@ mod tests {
     use imkr::embed::Surface;
     use imkr::embed::event::{Event, KeyCode, MouseButton as Button, MouseEventKind};
     use std::sync::Arc;
+
+    /// It takes a screen of its own, and there may be 1024 pictures.
+    #[test]
+    fn a_picture_that_is_shown_has_no_note() {
+        let image = gpui_kit::RenderImage::new(Vec::new());
+        assert!(note(&Shown::Picture(Arc::new(image)), 20).is_none());
+        let refused = Shown::Refused(Refused::NamesAFile);
+        let said = |cols| note(&refused, cols).unwrap().contents();
+        assert_eq!(said(40).trim(), Refused::NamesAFile.says());
+        assert_eq!(said(8), " image:");
+    }
 
     /// A window whose client does nothing: the test does it.
     pub(super) fn opened(
