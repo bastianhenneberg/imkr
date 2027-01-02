@@ -85,10 +85,12 @@ while True:
 '''
 
 
-def box(written='', above='● Ready'):
+def box(written='', above='● Ready', name=''):
+    """Claude Code's input line; the name of its session stands in the upper end."""
     # A pane that nobody looks at is 42 wide; a line that wraps there is no frame.
     line = '─' * 36
-    return f'{above}\n\n{line}\n❯ {written}\n{line}\n  ? for shortcuts'
+    upper = f' {name} ─'.rjust(36, '─') if name else line
+    return f'{above}\n\n{upper}\n❯ {written}\n{line}\n  ? for shortcuts'
 
 
 def screen(name):
@@ -191,7 +193,7 @@ class Terminal:
 
 def esc(stand, terminal):
     """Claude Code 2.1.358."""
-    stand.asks('touch sub-one.txt', screen('claude-2.1.357/helpers-narrow.txt'), after_esc=box(above='● Interrupted'))
+    stand.asks('touch sub-one.txt', screen('claude-2.1.357/helpers-narrow.txt'), after_esc=box(above='● Interrupted', name='fix-auth'))
     check(until(lambda: stand.state() == 'blocked', 3), 'esc: it asks', stand.state())
     waits, shown = terminal.waits('esc')
     check(all(waits), 'esc: the sidebar and the inbox say so', shown)
@@ -443,15 +445,40 @@ def real_ones():
         agent.type('\x1b')
         over(agent, agent.name)
 
+    def view(agent):
+        """A helper is looked at: what is typed there goes to it."""
+        agent.ask('BEHIND SLOW 25')
+        check(until(lambda: '◯ general-purpose' in agent.screen(), 20), 'real view: it has a helper', agent.screen())
+        for key in ('\x1b[B', '\x1b[B', '\r'):
+            time.sleep(.5)
+            agent.type(key)
+        check(until(lambda: '◯ main' in agent.screen()), 'real view: the helper is looked at', agent.screen())
+        mail(agent, 'view')
+        send = subprocess.run([real.BINARY, '-s', 'one', 'send', '--pane', str(agent.pane), 'hello'], env=real.ENV,
+                              text=True, capture_output=True)
+        check(send.returncode, 'real view: imkr send types nothing there', agent.screen())
+        time.sleep(14)
+        check('◯ main' in agent.screen() and 'MAIL' not in agent.screen(), 'real view: no message went to the helper', agent.screen())
+        # Its list is the way back: an Esc stops the helper and stays there.
+        for key in ('\x1b[B', '\x1b[A', '\r'):
+            agent.type(key)
+            time.sleep(.5)
+        # By the agent's own record: a hook that fetches it shows nothing.
+        record = lambda of: ''.join(path.read_text() for path in (real.ROOT/'home/.claude/projects').glob(f'*-work-view/{of}'))
+        check(until(lambda: 'MAIL-view' in record('*.jsonl'), 40), 'real view: back at the agent it arrives', agent.screen())
+        check('SLOW 25' in record('*/subagents/*.jsonl') and 'MAIL' not in record('*/subagents/*.jsonl'),
+              'real view: and the helper never got it', record('*/subagents/*.jsonl')[-600:])
+
     drawn = "printf '────────────────\\n❯ main\\n────────────────\\n'"
     status = {'statusLine': {'type': 'command', 'command': drawn}}
     client = real.Client()
     try:
-        real.begin(['esc', 'question', 'late', 'helpers', 'menu', 'named', 'renamed', 'status'], client, columns=150,
-                   options={'named': ['--name', 'fix-auth']}, settings={'named': status, 'status': status})
+        real.begin(['esc', 'question', 'late', 'helpers', 'menu', 'named', 'renamed', 'view'], client, columns=150,
+                   options={'named': ['--name', 'fix-auth']}, settings={'named': status})
         esc(real.Agent('esc'))
         side_by_side([(question, real.Agent('question')), (late, real.Agent('late')), (helpers, real.Agent('helpers')),
-                      (menu, real.Agent('menu'))] + [(dressed, real.Agent(name)) for name in ('named', 'renamed', 'status')])
+                      (menu, real.Agent('menu')), (dressed, real.Agent('named')), (dressed, real.Agent('renamed')),
+                      (view, real.Agent('view'))])
         check(not (real.ROOT / 'notify.log').exists(), 'no desktop notification')
     finally:
         real.end()

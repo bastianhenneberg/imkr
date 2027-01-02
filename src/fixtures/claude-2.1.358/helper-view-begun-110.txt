@@ -1,0 +1,18 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /…/work/view
+
+
+› From main
+❯ SLOW 40
+
+✶ Burrowing…
+  ⎿  Tip: ← to see all your sessions, on an empty prompt
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────── p ─
+❯ begun
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · esc to stop                                                          ◐ medium · /effort
+
+  ◯ main
+  ● general-purpose  p                                                                                    5s

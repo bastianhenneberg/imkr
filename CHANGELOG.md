@@ -30,8 +30,8 @@
 - A message for an agent was typed into a menu that was open there (#2115): with `/model` of Claude Code
   it was lost, and its Enter changed the model of every new session. Messages for Claude Code
   and Codex now wait while a menu or a dialog is open, and while their input line is not in sight, as
-  in the transcript view or a pane too low for it: nobody can tell there what an Enter does. `imkr
-  mail` says why.
+  in the transcript view or a pane too low for it: nobody can tell there what an Enter does. They
+  wait too while you look at one of Claude Code's helpers, which would get them. `imkr mail` says why.
 - imkr sees the input line of a Claude Code whose session has a name (`--name`, `/rename`), and of one
   with a status line that draws lines of its own (#12321). `imkr send` typed nothing there, and said
   that it cannot see the line, or that what the status line shows stood in it.

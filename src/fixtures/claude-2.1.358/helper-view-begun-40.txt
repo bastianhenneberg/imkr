@@ -1,0 +1,20 @@
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /…/work/view
+
+
+› From main
+❯ SLOW 40
+
+❯ hello
+
+✶ Calculating… (29s)
+  ⎿  Tip: ← to see all your sessions, on
+     an empty prompt
+
+───────────────────────────────── slow ─
+❯ begun
+────────────────────────────────────────
+  ⏸ manual mode on · /tasks to see su…
+
+  ◯ main
+  ● general-purpose  s… 29s · 1 queued

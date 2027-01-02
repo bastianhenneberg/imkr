@@ -805,7 +805,8 @@ pub(super) mod tests {
             real!("2.1.233/named-long"),
             real!("2.1.233/named-status"),
         ];
-        for (cols, screen) in ended.into_iter().flatten() {
+        let agent = include_str!("../fixtures/claude-2.1.358/agent-40.txt");
+        for (cols, screen) in ended.into_iter().flatten().chain([(40, agent)]) {
             let mut app = blocked_at("claude", cols, screen);
             assert_eq!(listed_after(&mut app, 60_000), "idle", "{screen}");
             app.panes.get_mut(&7).unwrap().takes_mail = false;
@@ -833,6 +834,54 @@ pub(super) mod tests {
             assert_eq!(listed_after(&mut app, 60_000), "blocked", "{screen}");
             hook(&mut app, "claude", AgentState::Idle);
             assert!(app.mail_waits_for(7).is_some(), "{screen}");
+        }
+    }
+
+    /// Claude Code names a helper the user looks at where it names a session, and
+    /// what is typed there goes to the helper.
+    #[test]
+    fn the_line_to_a_helper_is_not_the_agents_own() {
+        let hint = "Message @general-purpose…";
+        for (cols, screen) in [
+            (
+                40,
+                include_str!("../fixtures/claude-2.1.358/helper-view-40.txt"),
+            ),
+            (
+                110,
+                include_str!("../fixtures/claude-2.1.358/helper-view-110.txt"),
+            ),
+            (
+                40,
+                include_str!("../fixtures/claude-2.1.358/helper-view-begun-40.txt"),
+            ),
+            (
+                110,
+                include_str!("../fixtures/claude-2.1.358/helper-view-begun-110.txt"),
+            ),
+            (
+                40,
+                include_str!("../fixtures/claude-2.1.233/helper-view-40.txt"),
+            ),
+            (
+                110,
+                include_str!("../fixtures/claude-2.1.233/helper-view-110.txt"),
+            ),
+            // Its list not there any more.
+            (
+                40,
+                &format!("{} slow ─\n❯ {hint}\n{}", "─".repeat(33), "─".repeat(40)),
+            ),
+        ] {
+            let screen = screen.replace(hint, &format!("\x1b[2m{hint}\x1b[22m"));
+            let mut app = blocked_at("claude", cols, &screen);
+            assert_eq!(listed_after(&mut app, 60_000), "blocked", "{screen}");
+            hook(&mut app, "claude", AgentState::Idle);
+            app.panes.get_mut(&7).unwrap().takes_mail = false;
+            app.update_agents();
+            assert!(app.mail_waits_for(7).is_some(), "{screen}");
+            // `imkr send` asks for it here.
+            assert_eq!(app.panes[&7].input_line(), None, "{screen}");
         }
     }
 

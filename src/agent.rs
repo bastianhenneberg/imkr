@@ -424,10 +424,9 @@ fn claude_picks(screen: &crate::term::Parser) -> bool {
     }
     let marked =
         |row: &String| row.trim_matches([' ', '│']).starts_with('❯') || row.contains("  ❯ ");
-    // With that in sight, the mark is one in the user's status line.
-    let has_its_input_line = crate::pane::own_input_line(screen).is_some();
     under.iter().any(|row| tells_how_to_leave(row))
-        || (!has_its_input_line && under.iter().any(marked))
+        // With its input line in sight the mark is one in the user's status line.
+        || (under.iter().any(marked) && crate::pane::own_input_line(screen).is_none())
 }
 
 /// Whether `row` is a line that parts what Claude Code draws.

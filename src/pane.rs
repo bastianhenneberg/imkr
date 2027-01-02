@@ -172,13 +172,13 @@ const INPUT_FRAME: &[char] = &['│', '┃'];
 /// (vim, a question dialog, an agent we do not know) is left to whoever
 /// asks. The bottom-most box wins, the one being written in.
 pub fn input_box(screen: &crate::term::Parser) -> Option<String> {
-    input_box_in(&screen_rows(screen, true)).map(|(_, _, written)| written)
+    input_box_in(screen).map(|(_, _, written)| written)
 }
 
 /// What stands in Claude Code's own input line, `None` where `screen` shows
-/// none, or a dialog below it (`own_box_in`).
+/// none, a dialog below it or the line to one of its helpers (`own_box_in`).
 pub fn own_input_line(screen: &crate::term::Parser) -> Option<String> {
-    own_box_in(&screen_rows(screen, true)).map(|(_, _, written)| written)
+    own_box_in(screen).map(|(_, _, written)| written)
 }
 
 /// Each row of `screen` as its program has written it, also while the user
@@ -222,39 +222,53 @@ fn is_named_rule(row: &str) -> bool {
     name.len() < row.len() && name.ends_with(' ') && !name.trim().is_empty()
 }
 
-/// The framed input line in `text` (`input_box`): the rows of its ends and what
+/// Whether the input line between the rows `top` and `bottom` of `text` goes to
+/// a helper the user looks at, and not to the agent: Claude Code names the helper
+/// in its upper end then, as it does a session. 2.1.358 says so in the empty line
+/// (`Message @general-purpose…`), and every version marks another than `main` in
+/// its list below.
+fn goes_to_a_helper(text: &[String], top: usize, bottom: usize) -> bool {
+    let hint = text[top + 1].trim_start_matches(INPUT_PROMPTS).trim_start();
+    let other = |row: &String| row.trim_matches([' ', '❯']) == "◯ main";
+    hint.starts_with("Message @") || text[bottom + 1..].iter().any(other)
+}
+
+/// The framed input line on `screen` (`input_box`): the rows of its ends and what
 /// stands in it. Claude Code's own (`own_box_in`) before any other, for a status
 /// line of the user's can look like one; else the bottom-most.
-fn input_box_in(text: &[String]) -> Option<(usize, usize, String)> {
-    own_box_in(text).or_else(|| {
+fn input_box_in(screen: &crate::term::Parser) -> Option<(usize, usize, String)> {
+    own_box_in(screen).or_else(|| {
+        let text = screen_rows(screen, true);
         let rules: Vec<usize> = (0..text.len()).filter(|&i| is_rule(&text[i])).collect();
         let mut pairs = rules.windows(2).rev();
-        pairs.find_map(|pair| Some((pair[0], pair[1], written_between(text, pair[0], pair[1])?)))
+        pairs.find_map(|pair| Some((pair[0], pair[1], written_between(&text, pair[0], pair[1])?)))
     })
 }
 
-/// Claude Code's own input line in `text`, as `input_box_in`. Its ends begin in
+/// Claude Code's own input line on `screen`, as `input_box_in`. Its ends begin in
 /// the first column, and the lower one is the last that does. What the agent or
 /// an MCP server draws is indented, as is the status line of the user's that
 /// stands below, and a dialog has such an end of its own.
-fn own_box_in(text: &[String]) -> Option<(usize, usize, String)> {
+fn own_box_in(screen: &crate::term::Parser) -> Option<(usize, usize, String)> {
+    let text = screen_rows(screen, true);
     // The second of each pair is the frame of older versions.
     let upper = |row: &String| row.starts_with(['─', '╭']) && is_rule(row);
     let lower = |row: &String| row.starts_with(['─', '╰']) && is_rule(row);
     let prompts = |row: &str| row.starts_with(INPUT_PROMPTS) || row.starts_with(INPUT_FRAME);
     let last = text.iter().rposition(lower)?;
     // 2.1.233 breaks it too, when it broke the name.
-    let bottom = last
-        - text[..last]
-            .iter()
-            .rev()
-            .take_while(|row| lower(row))
-            .count();
+    let broken = text[..last].iter().rev().take_while(|row| lower(row));
+    let bottom = last - broken.count();
     let top = (0..bottom)
         .rev()
         .find(|&i| upper(&text[i]) || (is_named_rule(&text[i]) && prompts(&text[i + 1])))?;
-    let written = prompts(&text[top + 1]).then(|| written_between(text, top, bottom))?;
-    Some((top, bottom, written?))
+    let named = is_named_rule(&text[top]);
+    if !prompts(&text[top + 1])
+        || (named && goes_to_a_helper(&screen_rows(screen, false), top, bottom))
+    {
+        return None;
+    }
+    Some((top, bottom, written_between(&text, top, bottom)?))
 }
 
 /// What stands in the input line between the rows `top` and `bottom`, `None`
@@ -352,10 +366,11 @@ pub fn holds_a_dialog_back(screen: &crate::term::Parser) -> bool {
     const SAYS: &str = "clear your message to answer";
     /// Room behind it for the key of `to stash`, which can be another.
     const KEY: usize = 40;
-    if input_box(screen).is_none() {
+    let boxed = input_box_in(screen);
+    if boxed.is_none() {
         return false;
     }
-    let (paragraphs, _) = above_and_below(screen);
+    let (paragraphs, _) = around(screen, boxed);
     let Some(nearest) = paragraphs.first() else {
         return false;
     };
@@ -407,8 +422,15 @@ fn hooks_why(reported: AgentState, state: Option<AgentState>, ended_unsaid: bool
 /// The paragraphs above the input box, the nearest first, each as its
 /// rows without frame; and the rows under the box (its footer).
 fn above_and_below(screen: &crate::term::Parser) -> (Vec<Vec<String>>, Vec<String>) {
+    around(screen, input_box_in(screen))
+}
+
+/// `above_and_below` for the input box that is there (`input_box_in`).
+fn around(
+    screen: &crate::term::Parser,
+    boxed: Option<(usize, usize, String)>,
+) -> (Vec<Vec<String>>, Vec<String>) {
     let rows = screen_rows(screen, false);
-    let boxed = input_box_in(&screen_rows(screen, true));
     let (end, footer) = boxed.map_or((rows.len(), Vec::new()), |(top, bottom, _)| {
         (top, rows[bottom + 1..].to_vec())
     });

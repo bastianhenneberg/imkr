@@ -1,0 +1,20 @@
+           Claude Code v2.1.358
+ ▐▛███▛█   Opus 5.6
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /…/work/view
+
+
+› From main
+❯ SLOW 40
+
+✽ Calculating…
+  ⎿  Tip: ← to see all your sessions, on
+     an empty prompt
+
+───────────────────────────────── slow ─
+❯ Message @general-purpose…
+────────────────────────────────────────
+  ↑/↓ to select
+
+  ◯ main
+❯ ● general-purpose  slow           8s

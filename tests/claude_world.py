@@ -79,6 +79,9 @@ def reply_to(body):
     if found := re.search(r'^SUBS (.+)$', text, re.M):
         return [('Agent', {'description': 'p', 'prompt': 'RUN ' + command.strip(), 'subagent_type': 'general-purpose'})
                 for command in found[1].split(';;')]
+    if found := re.search(r'^BEHIND (.+)$', text, re.M):
+        return [('Agent', {'description': 'p', 'prompt': found[1].strip(), 'subagent_type': 'general-purpose',
+                           'run_in_background': True})]
     if found := re.search(r'^EXACTLY (".+")$', text, re.M):
         return [('Bash', {'command': json.loads(found[1]), 'description': 'Runs the probe'})]
     if found := re.search(r'^RUN (.+)$', text, re.M):

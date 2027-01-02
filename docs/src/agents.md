@@ -646,6 +646,8 @@ Enter after it would send the lot. Your Enter, Esc or Ctrl+C releases them.
 the transcript view or in a pane too low to show that line nobody can tell what an Enter does, a
 question may stand there. Messages wait (`its input line is not in sight`) until the line is back or
 a hook fetches them. Of other agents imkr does not know the input line, so theirs do not wait for it.
+They wait as well while you look at one of Claude Code's helpers: what is typed there goes to the
+helper.
 
 **And imkr makes sure the Enter arrived.** A program that is still starting up can swallow the
 Enter after a paste; the text then stands in its input line and the agent sits idle with work it
