@@ -1177,6 +1177,15 @@ fn a_machine_called_like_another_one_is_asked_where_it_is() {
     assert!(out.status.success(), "{out:?}");
     let routes = read(&near, "host-routes.json");
     assert!(routes.contains("fe80::5%eth0"), "{routes}");
+    // Nor elsewhere than it is, under a name not known here yet.
+    let out = add(&world, Some(own)).args(["zoe", "100.64.0.9"]).output();
+    let out = out.unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        said.contains("is not where this login comes from"),
+        "{said}"
+    );
     let out = add(&world, Some(own)).arg(third).output().unwrap();
     assert!(out.status.success(), "{out:?}");
     let asked = || std::fs::read_to_string(world.dir.join("ls.asked")).unwrap_or_default();
