@@ -577,6 +577,7 @@ fn a_file_goes_where_ssh_does() {
         { "name": "nas", "id": "b".repeat(32), "at": 1, "address": "100.64.0.5", "user": "me" },
         { "name": "near", "id": "c".repeat(32), "at": 1, "address": "fe80::5" },
         { "name": "lost", "id": "d".repeat(32), "at": 1 },
+        { "name": "sly", "id": "e".repeat(32), "at": 1, "address": "100.64.0.6", "user": "prod:" },
     ]);
     std::fs::write(machines.join("register.json"), register.to_string()).unwrap();
     let copied = |to: &str| {
@@ -591,7 +592,15 @@ fn a_file_goes_where_ssh_does() {
     assert!(!asked.contains(" -l "), "{asked}");
     let (asked, _) = copied("near:x");
     assert!(asked.ends_with(" brief.md [fe80::5]:x"), "{asked}");
+    let (asked, _) = copied("you@nas:x");
+    assert!(asked.ends_with(" brief.md you@100.64.0.5:x"), "{asked}");
     assert_eq!(copied("far:x").0, "-rp brief.md far:x");
+    // scp would take that login for the machine.
+    let (asked, said) = copied("sly:x");
+    assert!(
+        asked.is_empty() && said.contains("no login"),
+        "{asked} {said}"
+    );
     let (asked, said) = copied("lost:x");
     assert!(
         asked.is_empty() && said.contains("hosts add lost"),

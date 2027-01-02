@@ -143,10 +143,7 @@ pub fn refuse_past_the_gate(host: &str) -> Result<()> {
 /// An error past the gate, see `refuse_past_the_gate`.
 pub fn ssh_to(host: &str) -> Result<Vec<String>> {
     refuse_past_the_gate(&crate::plain::visible(host))?;
-    let route = match routes().remove(host).filter(|_| !ssh_knows(host)) {
-        Some(route) => Some(route),
-        None => registered_at(host)?,
-    };
+    let route = way_to(host)?;
     let mut args = own_master();
     args.extend(KEEPALIVE.map(str::to_owned));
     args.extend(match route {
@@ -154,6 +151,14 @@ pub fn ssh_to(host: &str) -> Result<Vec<String>> {
         None => by_name(host),
     });
     Ok(args)
+}
+
+/// The address to go to for `host`, `None` if that is for ssh to say.
+fn way_to(host: &str) -> Result<Option<Route>> {
+    match routes().remove(host).filter(|_| !ssh_knows(host)) {
+        Some(route) => Ok(Some(route)),
+        None => registered_at(host),
+    }
 }
 
 /// ssh asks the other side for a sign of life every 5 seconds and ends
@@ -268,18 +273,8 @@ fn by_address(route: &Route) -> Vec<String> {
             "StrictHostKeyChecking=accept-new".to_owned(),
         ]);
     }
-    if let Ok(dir) = dir()
-        && (vpn || has_host_key(&dir.join("known_hosts"), &route.address))
-    {
-        let _ = std::fs::create_dir_all(&dir);
-        // New keys go to the first file; the user's own are read too.
-        args.extend([
-            "-o".to_owned(),
-            format!(
-                "UserKnownHostsFile={} ~/.ssh/known_hosts",
-                dir.join("known_hosts").display()
-            ),
-        ]);
+    if let Some(files) = known_hosts_of(&route.address) {
+        args.extend(["-o".to_owned(), files]);
     }
     // No ~/.ssh/config entry names a key for a bare address: offer the
     // machine keys too, next to ssh's own defaults.
@@ -289,6 +284,21 @@ fn by_address(route: &Route) -> Vec<String> {
     }
     args.extend(["--".to_owned(), route.address.clone()]);
     args
+}
+
+/// ssh's option for the host keys of `address`, where imkr keeps them: new ones
+/// go to the first file, the user's own are read too.
+fn known_hosts_of(address: &str) -> Option<String> {
+    let dir = dir().ok()?;
+    let file = dir.join("known_hosts");
+    if !in_vpn(address) && !has_host_key(&file, address) {
+        return None;
+    }
+    let _ = std::fs::create_dir_all(&dir);
+    Some(format!(
+        "UserKnownHostsFile={} ~/.ssh/known_hosts",
+        file.display()
+    ))
 }
 
 /// How long what ssh says about a name holds: the server asks for every
@@ -1521,16 +1531,21 @@ fn is_host(name: &str) -> bool {
 /// register has for it. Never where the bare name leads, as it picked that
 /// itself and another machine may be reached by it (#2105); an error if there
 /// is no address. `None` for a name that is the user's: a host here, one of
-/// their ssh config, or one no machine in the register has or had.
-fn registered_at(name: &str) -> Result<Option<Route>> {
+/// their ssh config, or one no machine in the register has or had. A login
+/// before an "@" is the one to take there.
+fn registered_at(host: &str) -> Result<Option<Route>> {
+    let (login, name) = match host.rsplit_once('@') {
+        Some((login, name)) => (Some(login), name),
+        None => (None, host),
+    };
     let own = crate::protocol::machine_id();
     let entries = register();
     let called = |e: &Entry| e.id != own && folded(&e.name) == folded(name);
     let called = entries.iter().any(called) || former_names().contains_key(&folded(name));
-    if !called || is_host(name) || ssh_names(name) {
+    if !called || is_host(host) || is_host(name) || ssh_names(name) {
         return Ok(None);
     }
-    let Some((_, route)) = place_of(name, &entries, &hosts_with_ids(), &first_names()) else {
+    let Some((_, mut route)) = place_of(name, &entries, &hosts_with_ids(), &first_names()) else {
         bail!(
             "{} is no host here but what a machine calls itself, or did, and where that is is not \
              known by this name. If ssh gets there by it: `imkr hosts add {}`",
@@ -1538,6 +1553,9 @@ fn registered_at(name: &str) -> Result<Option<Route>> {
             crate::plain::word(name)
         );
     };
+    if let Some(login) = login {
+        login.clone_into(&mut route.user);
+    }
     Ok(Some(route))
 }
 
@@ -1563,26 +1581,38 @@ pub fn note_way(name: &str) {
     }
 }
 
-/// What scp is given for `host`, as ssh is (`ssh_to`): its options, and what
-/// stands before the ":". The user's own name for it as it is.
+/// What scp is given for `host`: options, and what stands before the ":". It
+/// goes where ssh does (`ssh_to`), but with the user's own key and connection:
+/// imkr's are for its own commands only, and end at the gate there.
 pub fn scp_to(host: &str) -> Result<(Vec<String>, String)> {
-    let mut options = ssh_to(host)?;
-    let to = options.pop().unwrap_or_default();
-    if to == host {
-        return Ok((Vec::new(), to));
-    }
-    options.pop(); // "--"
-    // scp takes `-l` for a limit.
-    let login = options.iter().position(|option| option == "-l");
-    let login = login.map_or_else(String::new, |at| {
-        options.drain(at..at + 2).next_back().unwrap_or_default() + "@"
-    });
-    let to = if to.contains(':') {
-        format!("[{to}]")
-    } else {
-        to
+    refuse_past_the_gate(&crate::plain::visible(host))?;
+    let Some(route) = way_to(host)? else {
+        return Ok((Vec::new(), host.to_owned()));
     };
-    Ok((options, login + &to))
+    let mut options = Vec::new();
+    if let Some(files) = known_hosts_of(&route.address) {
+        options.extend(["-o".to_owned(), files]);
+    }
+    let to = if route.address.contains(':') {
+        format!("[{}]", route.address)
+    } else {
+        route.address
+    };
+    // scp takes the first ":" for the end of the machine, and the login can be
+    // that machine's own word.
+    if route.user.is_empty() {
+        return Ok((options, to));
+    }
+    if !is_login(&route.user) {
+        bail!("{} is no login", crate::plain::visible(&route.user));
+    }
+    Ok((options, format!("{}@{to}", route.user)))
+}
+
+/// Whether `user` is a plain login.
+fn is_login(user: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_.+".contains(c);
+    !user.is_empty() && user.chars().all(plain)
 }
 
 /// Whether ssh may go to `name` without the user having asked for it: to a
@@ -1826,14 +1856,13 @@ fn speaks(
     };
     not_here(name)?;
     readable(name)?;
-    if let Some(login) = login {
-        let plain = |c: char| c.is_ascii_alphanumeric() || "-_.+".contains(c);
-        if login.is_empty() || !login.chars().all(plain) || readable(login).is_err() {
-            bail!(
-                "the login before the \"@\" in {} is none",
-                crate::plain::visible(host)
-            );
-        }
+    if let Some(login) = login
+        && (!is_login(login) || readable(login).is_err())
+    {
+        bail!(
+            "the login before the \"@\" in {} is none",
+            crate::plain::visible(host)
+        );
     }
     let proven = route.is_none_or(|route| route.address == known.paired);
     let another = |e: &Entry| !e.id.is_empty() && e.id != known.id && same(&e.name);
