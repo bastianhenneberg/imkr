@@ -1488,6 +1488,89 @@ fn a_name_given_up_is_not_the_next_ones_at_once() {
     assert_eq!(taken(BOB), [false, true]);
 }
 
+/// Which of `names` the machine `login` gets what was sent to them for.
+fn takes(world: &World, login: &str, names: &[&str]) -> Vec<bool> {
+    let out = world.gated(login, &["outbox", "take", "x"]);
+    let out = String::from_utf8_lossy(&out.stdout).into_owned();
+    let got = names.iter().map(|to| out.contains(&format!("for {to}.")));
+    got.collect()
+}
+
+/// Puts a message for each of `names` into the outbox here.
+fn held_here(world: &World, names: &[&str]) {
+    let dir = world.dir.join("state/imkr/outbox");
+    std::fs::create_dir_all(&dir).unwrap();
+    for to in names {
+        let message = serde_json::json!({
+            "machine": to, "session": null, "who": "0", "text": format!("for {to}."),
+            "from": "claude@here:x/0", "at": now(),
+        });
+        std::fs::write(dir.join(format!("{to}.json")), message.to_string()).unwrap();
+    }
+}
+
+/// A machine that calls itself by an address does not get what the user sends
+/// there, and is not asked in its place.
+#[test]
+fn an_address_typed_here_is_no_name_of_a_machine() {
+    let (carol, zed) = ("c".repeat(32), "f".repeat(32));
+    let world = World::with("addr-name", &[], |dir| {
+        let entries = serde_json::json!([
+            { "name": "192.168.1.20", "id": BOB, "at": 1, "address": "100.64.0.5" },
+            { "name": "100.64.9", "id": carol, "at": 1, "address": "100.64.0.7" },
+            { "name": "192.168.1.22", "id": "e".repeat(32), "at": 1, "address": "100.64.0.8" },
+            { "name": "zeta", "id": zed, "at": 1, "address": "100.64.0.6" },
+        ]);
+        let hosts = [
+            ("bob", BOB),
+            ("carol", &carol),
+            ("192.168.1.22", ""),
+            ("zed", &zed),
+        ];
+        known_here(dir, &entries, &hosts);
+        let ids = serde_json::json!({
+            "bob": { "id": BOB, "from_register": true },
+            "carol": { "id": carol },
+            "zed": { "id": zed, "from_register": true },
+        });
+        let machines = dir.join("state/imkr/machines");
+        std::fs::write(machines.join("ids.json"), ids.to_string()).unwrap();
+        // carol had another one before.
+        let former = serde_json::json!({ "192.168.1.21": { "id": carol, "at": now() } });
+        std::fs::write(machines.join("former-names.json"), former.to_string()).unwrap();
+    });
+    let typed = ["192.168.1.20", "100.64.9", "192.168.1.21"];
+    held_here(&world, &typed);
+    let asked = || std::fs::read_to_string(world.dir.join("ls.asked")).unwrap_or_default();
+    for to in typed {
+        let at = format!("{to}:s/0");
+        for args in [&["msg", &at, "hello"][..], &["read", &at]] {
+            let before = asked().len();
+            let mut imkr = command(&world.dir, env!("CARGO_BIN_EXE_imkr"));
+            let said = imkr.args(args).output().unwrap().stderr;
+            let said = String::from_utf8_lossy(&said).into_owned();
+            assert!(!said.contains("calls itself"), "{args:?}: {said}");
+            let asked = asked().split_off(before);
+            assert!(asked.contains(&format!("-- {to} ")), "{args:?}: {asked}");
+        }
+    }
+    let sent = |line: &&str| line.contains(" msg ") || line.contains(" read ");
+    let astray = |line: &str| line.contains("100.64.0.5 ") || line.contains("100.64.0.7 ");
+    assert!(!asked().lines().filter(sent).any(astray), "{}", asked());
+    assert_eq!(takes(&world, BOB, &typed), [false; 3]);
+    assert_eq!(takes(&world, &carol, &typed), [false; 3]);
+    // Nor does the register make such a name a host, or lead one elsewhere.
+    let state = world.dir.join("state/imkr");
+    let read = |file: &str| std::fs::read_to_string(state.join(file)).unwrap_or_default();
+    until("the last one of the register has its new name", || {
+        read("hosts").contains("zeta")
+    });
+    let (hosts, routes) = (read("hosts"), read("host-routes.json"));
+    assert!(hosts.contains("bob"), "{hosts}");
+    assert!(!hosts.contains("192.168.1.20"), "{hosts}");
+    assert!(!routes.contains("192.168"), "{routes}");
+}
+
 /// A host from the register takes the new name of its machine by itself, but
 /// not one that was another's until lately.
 #[test]

@@ -177,12 +177,15 @@ fn list_hosts() {
             format!(" · at {}", entry.address)
         };
         let what = if entry.removed {
-            "taken out"
+            "taken out".to_owned()
+        } else if let Err(why) = crate::machines::host_name(&entry.name) {
+            format!("in the register, not asked: {why:#}")
         } else if crate::machines::is_of_ssh(entry) {
             "in the register, not asked: your ssh config has a host of that name. If it is that \
              one, `imkr hosts add` it"
+                .to_owned()
         } else {
-            "in the register, not reached yet"
+            "in the register, not reached yet".to_owned()
         };
         let paired = if entry.removed {
             ""

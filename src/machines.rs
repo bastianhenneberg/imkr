@@ -1564,9 +1564,11 @@ fn held_by_another(
         .cloned()
 }
 
-/// Whether `entry` may become the host of its name here (`may_be_host`).
+/// Whether `entry` may become the host of its name here (`may_be_host`), which
+/// has to be one for a host: no address, as the user may type that one.
 fn is_free(entry: &Entry) -> bool {
-    may_be_host(entry, &hosts_with_ids(), &first_names())
+    host_name(&entry.name).is_ok()
+        && may_be_host(entry, &hosts_with_ids(), &first_names())
         && !is_of_ssh(entry)
         && !was_anothers(&entry.name, &entry.id)
 }
@@ -1586,14 +1588,18 @@ fn is_host(name: &str) -> bool {
 /// Where the machine is that here only calls itself `name`: at the address the
 /// register has for it. Never where the bare name leads, as it picked that
 /// itself and another machine may be reached by it (#2105); an error if there
-/// is no address. `None` for a name that is the user's: a host here, one of
-/// their ssh config, or one no machine in the register has or had. A login
-/// before an "@" is the one to take there.
+/// is no address. `None` for a name that is the user's: an address, a host
+/// here, one of their ssh config, or one no machine in the register has or had.
+/// A login before an "@" is the one to take there.
 fn registered_at(host: &str) -> Result<Option<Route>> {
     let (login, name) = match host.rsplit_once('@') {
         Some((login, name)) => (Some(login), name),
         None => (None, host),
     };
+    // What a machine calls itself does not move an address the user types.
+    if is_address(name) {
+        return Ok(None);
+    }
     let own = crate::protocol::machine_id();
     let entries = register();
     let called = |e: &Entry| e.id != own && folded(&e.name) == folded(name);
@@ -1697,8 +1703,8 @@ fn leads_to(
 }
 
 /// Which of the messages held here are for the machine `id`, by the name they
-/// are addressed to: what it calls itself, unless that may be another one of
-/// the user's ssh config, and the hosts it is here.
+/// are addressed to: what it calls itself, unless that is an address or may be
+/// another one of the user's ssh config, and the hosts it is here.
 pub fn is_held_for(id: &str) -> Result<impl Fn(&str) -> bool + use<>> {
     let ids = host_ids();
     let hosts: Vec<String> = crate::client::known_hosts()
@@ -1707,6 +1713,9 @@ pub fn is_held_for(id: &str) -> Result<impl Fn(&str) -> bool + use<>> {
         .collect();
     let others = hosts_with_ids();
     let own = user_name(id).and_then(|name| {
+        if is_address(&name) {
+            bail!("{name} is an address, and the machine there may be another one");
+        }
         let taken = |(host, its): &(String, String)| *host == folded(&name) && its != id;
         if !hosts.contains(&name) && (others.iter().any(taken) || ssh_names(&name)) {
             bail!("{name} is a host of the user here, and may be another machine");
@@ -1726,6 +1735,7 @@ pub fn is_held_for(id: &str) -> Result<impl Fn(&str) -> bool + use<>> {
     let entries = register();
     let last = former_names().into_iter().filter(|(_, its)| its.id == id);
     if let Some((name, its)) = last.max_by_key(|(_, its)| its.at)
+        && !is_address(&name)
         && !others.iter().any(|(host, _)| *host == name)
         && (its.counts() || !entries.iter().any(|e| folded(&e.name) == name))
     {
@@ -2328,6 +2338,7 @@ pub fn settle() -> Vec<String> {
                 }
             };
             if is_it
+                && !is_address(&entry.name)
                 && let Some(route) = route_of(entry)
                 && !ssh_knows(&entry.name)
             {
@@ -2391,7 +2402,7 @@ pub fn settle() -> Vec<String> {
 /// start a session on: ssh is to reach it at the register's address
 /// unless it knows the name.
 pub fn reach_registered(name: &str) {
-    if ssh_knows(name) || routes().contains_key(name) {
+    if is_address(name) || ssh_knows(name) || routes().contains_key(name) {
         return;
     }
     if let Some((_, route)) = place_of(name, &register(), &hosts_with_ids(), &first_names()) {
