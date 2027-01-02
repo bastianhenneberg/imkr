@@ -1588,9 +1588,16 @@ fn route_of(entry: &Entry) -> Option<Route> {
     })
 }
 
-/// The IP address in `address`.
+/// The IP address in `address`, which may say behind a "%" by which network it
+/// is reached, as in "fe80::5%eth0".
 fn ip_of(address: &str) -> Option<IpAddr> {
-    address.parse().ok()
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+    let ip = match address.split_once('%') {
+        Some((ip, network)) if !network.is_empty() && network.chars().all(plain) => ip,
+        Some(_) => return None,
+        None => address,
+    };
+    ip.parse().ok()
 }
 
 /// Whether `name` means a machine here, or did and nobody here took it out.
@@ -1825,7 +1832,7 @@ pub fn forget_id(host: &str) {
 fn came_from() -> Option<String> {
     let connection = std::env::var("SSH_CONNECTION").ok()?;
     let address = connection.split_whitespace().next()?;
-    address.parse::<IpAddr>().ok().map(|_| address.to_owned())
+    ip_of(address).map(|_| address.to_owned())
 }
 
 /// How the machine `id`, which this login is from, is reached: where the
@@ -2656,6 +2663,16 @@ mod tests {
             address: "100.64.0.2".into(),
             user: "alice".into(),
             ..entry("beta", "b1", 10)
+        }
+    }
+
+    #[test]
+    fn an_address_may_say_by_which_network() {
+        for address in ["100.64.0.9", "fe80::5%eth0", "fe80::5%wlan0.7"] {
+            assert!(ip_of(address).is_some(), "{address}");
+        }
+        for address in ["", "prod", "fe80::5%", "fe80::5%h; x", "%eth0", "nas%eth0"] {
+            assert_eq!(ip_of(address), None, "{address}");
         }
     }
 

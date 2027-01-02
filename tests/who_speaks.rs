@@ -1168,6 +1168,13 @@ fn a_machine_called_like_another_one_is_asked_where_it_is() {
     let out = add(&world, None).arg(third).output().unwrap();
     assert!(!out.status.success(), "from nowhere: {out:?}");
     assert!(!read(&world, "hosts").contains(third));
+    // On the network it shares with this one.
+    let near = named("like-near", third);
+    let out = add(&near, Some("fe80::5%eth0")).arg(third).output();
+    let out = out.unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let routes = read(&near, "host-routes.json");
+    assert!(routes.contains("fe80::5%eth0"), "{routes}");
     let out = add(&world, Some(own)).arg(third).output().unwrap();
     assert!(out.status.success(), "{out:?}");
     let asked = || std::fs::read_to_string(world.dir.join("ls.asked")).unwrap_or_default();
