@@ -221,6 +221,12 @@ fn remove_host(name: &str) -> Result<()> {
             listed.join(", ")
         );
     }
+    // Who each name stands for is forgotten with the machine.
+    let names: Vec<(String, Vec<String>)> = crate::machines::register()
+        .into_iter()
+        .filter(|e| !e.id.is_empty())
+        .map(|e| (e.id.clone(), crate::machines::names_of(&e.id)))
+        .collect();
     // Out of the register too, on every machine: finding it over
     // another one must not bring it back.
     let (registered, changes) = crate::machines::register_remove(name);
@@ -236,6 +242,18 @@ fn remove_host(name: &str) -> Result<()> {
             "{name} is no host here any more. No machine of that name is in the register: \
              `imkr hosts` shows who still gets in."
         );
+    }
+    // The next machine of that name would get what waits for this one.
+    let gone = |id: &String| registered.iter().any(|(_, its)| its == id);
+    let meant = |to: &str| {
+        let to = crate::machines::folded(to);
+        to == crate::machines::folded(name)
+            || names.iter().any(|(id, its)| gone(id) && its.contains(&to))
+    };
+    match client::take_outbox(meant).len() {
+        0 => {}
+        1 => println!("1 message that waited for it is dropped."),
+        n => println!("{n} messages that waited for it are dropped."),
     }
     if changes.failed {
         bail!(

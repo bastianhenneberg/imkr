@@ -2051,6 +2051,25 @@ fn note_paired(host: &str, address: &str) {
     let _ = write_json(ids_file(), &ids);
 }
 
+/// The names, `folded`, by which what is sent from here is for the machine `id`:
+/// of its hosts, those it was first known by, and those it gave up, until they
+/// are another one's.
+pub fn names_of(id: &str) -> Vec<String> {
+    let (hosts, first) = (hosts_with_ids(), first_names());
+    let of_hosts = hosts.iter().filter(|(_, its)| its == id);
+    let of_hosts = of_hosts.map(|(name, _)| name.clone());
+    let known = first.iter().filter(|(_, its)| *its == id);
+    let known = known.map(|(name, _)| name.clone());
+    let former = former_names().into_iter();
+    let former = former
+        .filter(|(name, its)| its.id == id && (its.counts() || !first.contains_key(name)))
+        .map(|(name, _)| name);
+    let of_another = |name: &String| hosts.iter().any(|(h, its)| h == name && its != id);
+    of_hosts
+        .chain(known.chain(former).filter(|name| !of_another(name)))
+        .collect()
+}
+
 /// Forgets what the name `host` stood for: the next machine of that name is
 /// another one.
 pub fn forget_id(host: &str) {

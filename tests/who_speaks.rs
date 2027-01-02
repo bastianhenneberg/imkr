@@ -1637,6 +1637,46 @@ fn an_address_typed_here_is_no_name_of_a_machine() {
     assert!(!routes.contains("192.168"), "{routes}");
 }
 
+/// What waits for a machine the user takes out went to the next one of its
+/// name.
+#[test]
+fn what_waits_for_a_machine_taken_out_is_dropped() {
+    let (carol, dora) = ("c".repeat(32), "d".repeat(32));
+    for by_id in [false, true] {
+        let world = World::with(if by_id { "drop-id" } else { "drop" }, &[], |dir| {
+            let entries = serde_json::json!([
+                { "name": "q7-nas", "id": BOB, "at": 1 },
+                { "name": "carol", "id": carol, "at": 1 },
+                { "name": "q9-nas", "id": dora, "at": 1 },
+            ]);
+            known_here(dir, &entries, &[("q9-nas", &dora)]);
+            let machines = dir.join("state/imkr/machines");
+            // bob was q6-nas, and long ago what now are two other ones.
+            let former = serde_json::json!({
+                "q6-nas": { "id": BOB, "at": now() },
+                "carol": { "id": BOB, "at": 1 },
+                "q9-nas": { "id": BOB, "at": now() },
+            });
+            std::fs::write(machines.join("former-names.json"), former.to_string()).unwrap();
+            tells(dir, &carol, &serde_json::json!([]));
+        });
+        held_here(&world, &["q7-nas", "q6-nas", "carol", "q9-nas"]);
+        let said = world.imkr(&["hosts", "rm", if by_id { BOB } else { "q7-nas" }]);
+        assert!(
+            said.contains("2 messages that waited for it are dropped"),
+            "{said}"
+        );
+        // The name is the next one's at once, without what was for bob.
+        let took = serde_json::json!([{ "name": "q7-nas", "id": carol, "at": now() + 1 }]);
+        tells(&world.dir, &carol, &took);
+        let names = ["q7-nas", "q6-nas", "carol"];
+        assert_eq!(takes(&world, &carol, &names), [false, false, true]);
+        held_here(&world, &["q7-nas"]);
+        assert_eq!(takes(&world, &carol, &["q7-nas"]), [true]);
+        assert_eq!(takes(&world, &dora, &["q9-nas"]), [true]);
+    }
+}
+
 /// A host from the register takes the new name of its machine by itself, but
 /// not one that was another's until lately.
 #[test]
