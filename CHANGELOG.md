@@ -138,6 +138,8 @@
     is, once known, now only the machine itself says when it logs in here, or you with a pairing or
     `imkr hosts add NAME ADDRESS` typed here. A session started on a machine from the register goes to
     that one too, not to another one that took its name.
+- A machine that is off no longer keeps this one from sending its register to the others: it went out once
+  after the start and never again, so a third machine did not get the key of one newly paired.
 - The same goes for the name, the login and the key of a known machine (#2095): one that was taken over
   could rename another one, answer with its id, or take it out and let it in again with a key of its own,
   which then logged in as that machine. What was meant for the other one went to it.

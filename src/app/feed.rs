@@ -309,52 +309,94 @@ fn ask_hosts(feed: &Feed, found: &Mutex<Found>, last: &Mutex<String>, hosts: &Mu
         all.retain(|h| *h != here && seen.insert(h.clone()));
         // Once a minute with the machines each one knows, which
         // become candidates here.
-        let learn = hives_at.is_none_or(|at| at.elapsed() >= HIVES_EVERY);
-        let asked: HostSessions = all
-            .into_iter()
-            .map(|host| {
-                let at = crate::machines::Asked::now(&host);
-                let sessions = crate::client::remote_sessions_asking(&host, learn, None);
-                if let Ok(sessions) = &sessions {
-                    crate::machines::learn_from(&at, sessions);
-                }
-                (host, sessions.map_err(|e| format!("{e:#}")))
-            })
-            .collect();
-        {
-            let mut found = found.lock_ok();
-            found.hosts = Some(asked.clone());
-            found.hosts_at = crate::feed::unix_now();
-        }
-        publish(feed, found, last);
-        // Messages there for agents here, from machines that cannot
-        // reach this one (see `client::fetch_outbox`).
-        for (host, sessions) in &asked {
-            if sessions.is_ok() {
-                let _ = crate::client::fetch_outbox(host);
+        let ask = |learn: bool| {
+            let asked: HostSessions = all
+                .into_iter()
+                .map(|host| {
+                    let at = crate::machines::Asked::now(&host);
+                    let sessions = crate::client::remote_sessions_asking(&host, learn, None);
+                    if let Ok(sessions) = &sessions {
+                        crate::machines::learn_from(&at, sessions);
+                    }
+                    (host, sessions.map_err(|e| format!("{e:#}")))
+                })
+                .collect();
+            {
+                let mut found = found.lock_ok();
+                found.hosts = Some(asked.clone());
+                found.hosts_at = crate::feed::unix_now();
             }
-        }
+            publish(feed, found, last);
+            // Messages there for agents here, from machines that cannot
+            // reach this one (see `client::fetch_outbox`).
+            for (host, sessions) in &asked {
+                if sessions.is_ok() {
+                    let _ = crate::client::fetch_outbox(host);
+                }
+            }
+            asked
+        };
         // Hives saved elsewhere come here too, from those that answer.
-        if hives_at.is_none_or(|at| at.elapsed() >= HIVES_EVERY) {
-            hives_at = Some(Instant::now());
+        let fetch = |asked: HostSessions| {
             for (host, sessions) in &asked {
                 if sessions.is_ok() {
                     let _ = crate::client::pull_hives(host);
                     let _ = crate::client::pull_archive(host);
                 }
             }
-        }
+        };
+        round(&mut hives_at, Instant::now, ask, fetch);
         thread::sleep(HOSTS_EVERY.saturating_sub(started.elapsed()));
+    }
+}
+
+/// One round of asking the hosts, `at` the last one that was for more than their
+/// sessions, as every `HIVES_EVERY` one is: `ask` is told so, and `fetch` comes
+/// after. Decided once: a machine that is off holds the round up, and a second
+/// look at the clock behind it took the minute for done although `ask` had not
+/// been told.
+fn round<T>(
+    at: &mut Option<Instant>,
+    now: impl Fn() -> Instant,
+    ask: impl FnOnce(bool) -> T,
+    fetch: impl FnOnce(T),
+) {
+    let more = at.is_none_or(|at| now().duration_since(at) >= HIVES_EVERY);
+    let asked = ask(more);
+    if more {
+        *at = Some(now());
+        fetch(asked);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::take_in;
+    use super::{round, take_in};
     use crate::app::Places;
     use crate::feed::Found;
     use crate::protocol::{AgentInfo, SessionInfo};
+    use std::cell::Cell;
     use std::collections::HashMap;
+    use std::time::{Duration, Instant};
+
+    /// With a machine off a round takes its seconds, and the register of this
+    /// one went out once and never again.
+    #[test]
+    fn a_machine_that_is_off_does_not_keep_the_others_from_the_register() {
+        let start = Instant::now();
+        let passed = Cell::new(Duration::ZERO);
+        let now = || start + passed.get();
+        let (mut at, mut told, mut fetched) = (None, 0, 0);
+        while passed.get() < Duration::from_secs(600) {
+            let ask = |more: bool| {
+                told += i32::from(more);
+                passed.set(passed.get() + Duration::from_secs(7));
+            };
+            round(&mut at, now, ask, |()| fetched += 1);
+        }
+        assert_eq!(told, fetched);
+        assert!((8..=10).contains(&told), "{told} times in ten minutes");
+    }
 
     /// Each server takes the sessions but its own, and rings for an agent
     /// elsewhere that came to need the user, once.
