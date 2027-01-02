@@ -258,21 +258,27 @@ Nor does it get on to a third machine from here with imkr: `imkr tap`, `read`, `
 address there and `--host` are refused, as it would come there with this machine's login. With `hosts
 add` it makes only itself known here, and not by a name your `~/.ssh/config` has anything for, be it a user or a port alone.
 
-**The name a machine gives itself is never handed to ssh.** It could be that of another machine: an entry
+**ssh is never given the bare name a machine gave itself.** It could be that of another machine: an entry
 of your `~/.ssh/config`, or whatever the DNS has for it. So it stands in front of the machine's agents
 only if it leads to that machine from here: as a host here that is it, or because the register has an
 address for it, which it has once the machine asked this one for its sessions, or was paired. ssh then
 goes to that address. Otherwise the name of the host it is here stands there. A machine that is neither
-cannot write here or start a session for a pane of its own: type `imkr hosts add NAME` here, which
+has no agents that can write here, and starts no session for a pane of its own; its user still
+is heard. Type `imkr hosts add NAME` here, which
 counts once it answers, or pair the two.
 
 The same goes for what you send. `imkr msg NAME:…` or `--host NAME` with a name that is no host here
 (`imkr hosts` lists them) and not in your `~/.ssh/config`, but that a machine in the register has, goes to
-the address noted for that machine; with none, ssh is not started, a message waits in `imkr outbox`
-and imkr says so. Any other name you type goes to ssh as it is. What the agents of a session report to a
+the address noted for that machine, and imkr says so: if you meant another machine that has this name in
+the DNS, `imkr hosts add NAME ADDRESS` it. With no address ssh is not started, a message waits in `imkr
+outbox` and imkr says that too. A name a machine had before counts the same, and what waits under it is
+handed to that machine under its new one. Any other name you type goes to
+ssh as it is. What the agents of a session report to a
 pane on a machine that is not known like this waits in the outbox too. It waits 24 hours, for the machine
-to ask for it. What a paired machine can still have this one do is try a machine it introduces, now and
-then, at the IP address it gave.
+to ask for it. What a paired machine can still have this one do is try a machine it introduces, at the IP
+address it gave, and ask that one for its sessions every few seconds once an imkr answers there. An address
+from before this version may be a name; of your hosts it is kept. And when you pair a machine that is called like
+an entry of your `~/.ssh/config`, imkr takes it for the one you have there, as you let it in yourself.
 
 A session it starts here (`imkr new --by`, `imkr spawn`) is always for a pane on that machine, whatever
 address it names: the pane gets the reports of the agents in it. One it brings back here from a hive

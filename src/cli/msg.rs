@@ -308,6 +308,7 @@ fn msg_elsewhere(
         args.push("--wait");
     }
     args.push(who);
+    crate::machines::say_where(machine);
     let sent = if wait {
         answer_elsewhere(machine, &args, to, &text)
     } else {
@@ -506,7 +507,7 @@ pub fn outbox(args: &[String]) -> Result<()> {
             // for: its name there can be news here.
             let taken = match super::held_for_caller()? {
                 Some(held) => client::take_outbox(held),
-                None => client::take_outbox(|to| to == machine),
+                None => client::take_outbox(crate::machines::is_held_for_name(machine)),
             };
             println!("{}", serde_json::to_string(&taken)?);
             Ok(())

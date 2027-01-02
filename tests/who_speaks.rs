@@ -65,6 +65,7 @@ impl World {
              case \" $* \" in *\" bob \"*) exit 255;; esac\nfor asked; do :; done\n\
              echo \"$*\" >> {ls}.asked\n\
              case \"$asked\" in\n\
+             *proxy*) exec {imkr} proxy;;\n\
              *outbox*returned*) cat >> {outbox}.returned;;\n\
              *outbox*) mv {outbox} {outbox}.taken 2>/dev/null && cat {outbox}.taken;;\n\
              *archive*export*) cat {archive};;\n*hive*export*) cat {hives};;\n\
@@ -73,6 +74,7 @@ impl World {
             ls = dir.join("ls").display(),
             hives = dir.join("hives").display(),
             archive = dir.join("archive").display(),
+            imkr = env!("CARGO_BIN_EXE_imkr"),
         );
         for (tool, script) in [("notify-send", "exit 0"), ("ssh", &ssh)] {
             let path = dir.join("bin").join(tool);
@@ -1334,7 +1336,10 @@ fn a_name_that_does_not_lead_to_the_machine_stands_for_none_of_its_agents() {
     for to in ["q7-nas:s/0", "Q7-NAS:s/0"] {
         let asked = renamed.dir.join("ls.asked");
         let _ = std::fs::remove_file(&asked);
-        renamed.imkr(&["msg", to, "ok"]);
+        let mut msg = command(&renamed.dir, env!("CARGO_BIN_EXE_imkr"));
+        let said = msg.args(["msg", to, "ok"]).output().unwrap().stderr;
+        let said = String::from_utf8_lossy(&said).into_owned();
+        assert!(said.contains("the machine at 100.64.0.5"), "{said}");
         let asked = std::fs::read_to_string(asked).unwrap();
         let sent = asked.lines().find(|line| line.contains(" msg ")).unwrap();
         assert!(sent.contains(" -- 100.64.0.5 "), "{to}: {asked}");
@@ -1374,6 +1379,62 @@ fn a_machine_takes_only_what_is_held_for_it() {
     assert_eq!(taken(&host), [true, false, false, false]);
     let other = world("held-other", "Q7-NAS", &[("attic", BOB)]);
     assert_eq!(taken(&other), [false, true, true, false]);
+    // A host the user added that has not answered yet.
+    let open = world("held-open", "attic", &[("attic", "")]);
+    assert_eq!(taken(&open), [false; 4]);
+    // With a key set by hand it says itself who it is.
+    let by_hand = world("held-hand", "q7-nas", &[("attic", BOB)]);
+    let out = by_hand.imkr(&["outbox", "take", "q7-nas"]);
+    let got = ["prod", "attic", "q7-nas", "carol"].map(|to| out.contains(&format!("for {to}")));
+    assert_eq!(got, [false, true, true, false], "{out}");
+}
+
+/// A machine that took another name after its message: the answer went to what
+/// else has the old one (#2105). It waits, and the machine gets it.
+#[test]
+fn what_is_for_the_former_name_of_a_machine_goes_to_no_other_one() {
+    let world = World::with("former", &[], |dir| {
+        let entries = serde_json::json!([
+            { "name": "q7-nas", "id": BOB, "at": 1, "address": "100.64.0.5" },
+        ]);
+        known_here(dir, &entries, &[]);
+    });
+    let renamed = serde_json::json!([{ "name": "bob", "id": BOB, "at": now() }]);
+    tells(&world.dir, BOB, &renamed);
+    let said = world.imkr(&["msg", "q7-nas:s/0", "the answer"]);
+    assert!(said.contains("queued for q7-nas:s/0"), "{said}");
+    let asked = std::fs::read_to_string(world.dir.join("ls.asked")).unwrap_or_default();
+    assert!(!asked.contains(" q7-nas "), "{asked}");
+    let carol = world.gated(&"c".repeat(32), &["outbox", "take", "q7-nas"]);
+    let carol = String::from_utf8_lossy(&carol.stdout).into_owned();
+    assert!(!carol.contains("the answer"), "{carol}");
+    let out = world.gated(BOB, &["outbox", "take", "bob"]);
+    let out = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.contains("the answer"), "{out}");
+}
+
+/// A machine of the register the user opens is a host from then on. Without
+/// the way there it was asked by its bare name every few seconds.
+#[test]
+fn a_machine_opened_by_its_name_stays_where_the_register_has_it() {
+    let world = World::with("opened", &[], |dir| {
+        let entries = serde_json::json!([
+            { "name": "q7-nas", "id": BOB, "at": 1, "address": "100.64.0.5" },
+        ]);
+        known_here(dir, &entries, &[]);
+    });
+    let state = world.dir.join("state/imkr");
+    let read = |file: &str| std::fs::read_to_string(state.join(file)).unwrap_or_default();
+    let open = ["--host", "q7-nas", "-s", "default"];
+    let (mut client, _reader, _writer) = world.at_terminal(&open, &[("TERM", "xterm-256color")]);
+    until("it is a host", || read("hosts").contains("q7-nas"));
+    let routes = read("host-routes.json");
+    let _ = client.kill();
+    let _ = client.wait();
+    assert!(
+        routes.contains("q7-nas") && routes.contains("100.64.0.5"),
+        "{routes}"
+    );
 }
 
 /// Before such a machine is a host here its name may lead to another one: what

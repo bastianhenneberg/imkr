@@ -73,16 +73,16 @@
     passed on to a third machine for a paired one any more, not for its agents and not by `imkr spawn` or
     `imkr remote send` either, as it would come from this one there.
   - It could go on to a third machine from here, with this one's login: read and type there with `imkr tap`
-    or `--host`, copy files with `imkr cp`, and use its screen. None of its commands now opens an ssh
-    connection from here to another machine (#2105). A bee it starts here in a new worktree still has git fetch from that
+    or `--host`, copy files with `imkr cp`, and use its screen. None of imkr's own commands now opens an ssh
+    connection from here to another machine for it (#2105). A bee it starts here in a new worktree still has git fetch from that
     repository's own remote, and `imkr upgrade` still downloads the release.
     Nor does it lead imkr there by its name: one that calls itself like a third machine is asked where its
     login comes from, not by that name, and a name that is an address is refused.
-  - **Changed:** the name a machine gives itself is never handed to ssh (#2105). What was for a paired machine
+  - **Changed:** ssh is never given the bare name a machine gave itself (#2105). What was for a paired machine
     that called itself `nas` or `prod`, such as your answer or the report of a bee, went to whatever your
     ssh config or the DNS has for that name, also after an honest rename. Now it goes to the address known
-    for that machine, or waits in `imkr outbox` until it asks. A paired machine writes here only
-    under a name that leads to it; one that is no host here and has no known address cannot, until you
+    for that machine, or waits in `imkr outbox` until it asks. The agents of a paired machine write here only
+    under a name that leads to it; those of one that is no host here and has no known address cannot, until you
     type `imkr hosts add NAME` or pair the two. For agents such a name has only plain letters, digits, `-`,
     `_` and `.`, unless it is a host here.
   - In the register other machines can no longer give a name for an address, only an IP address (#2105): a name

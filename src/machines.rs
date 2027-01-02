@@ -905,6 +905,7 @@ fn change_register_noting(
         }
     }
     note_names(before.iter().chain(&entries));
+    note_former(&before, &entries);
     let mut changes = crate::pairing::Changes::default();
     if entries != before {
         let _ = write_json(register_file(), &entries);
@@ -1441,6 +1442,35 @@ fn note_names<'a>(entries: impl IntoIterator<Item = &'a Entry>) {
     });
 }
 
+fn former_file() -> Result<PathBuf> {
+    Ok(dir()?.join("former-names.json"))
+}
+
+/// The names (`folded`) no machine in the register has any more, each with the
+/// id of the one that had it last. What came from it under that name can still
+/// be answered, and the bare name leads to another machine.
+fn former_names() -> BTreeMap<String, String> {
+    read_json(former_file())
+}
+
+/// Keeps the names that `before` had and `after` has not. Under the register's
+/// lock.
+fn note_former(before: &[Entry], after: &[Entry]) {
+    let had = |entries: &[Entry], name: &str| entries.iter().any(|e| folded(&e.name) == name);
+    let own = crate::protocol::machine_id();
+    let gone: Vec<(String, String)> = before
+        .iter()
+        .filter(|e| e.id != own)
+        .map(|e| (folded(&e.name), e.id.clone()))
+        .filter(|(name, _)| !had(after, name))
+        .collect();
+    if !gone.is_empty() {
+        let mut names = former_names();
+        names.extend(gone);
+        let _ = write_json(former_file(), &names);
+    }
+}
+
 /// The hosts here, `folded`, each with the id it answered with, if it did.
 fn hosts_with_ids() -> Vec<(String, String)> {
     let mut ids = host_ids();
@@ -1489,23 +1519,46 @@ fn is_host(name: &str) -> bool {
 /// register has for it. Never where the bare name leads, as it picked that
 /// itself and another machine may be reached by it (#2105); an error if there
 /// is no address. `None` for a name that is the user's: a host here, one of
-/// their ssh config, or one the register does not know.
+/// their ssh config, or one no machine in the register has or had.
 fn registered_at(name: &str) -> Result<Option<Route>> {
     let own = crate::protocol::machine_id();
     let entries = register();
     let called = |e: &Entry| e.id != own && folded(&e.name) == folded(name);
-    if !entries.iter().any(called) || is_host(name) || ssh_names(name) {
+    let called = entries.iter().any(called) || former_names().contains_key(&folded(name));
+    if !called || is_host(name) || ssh_names(name) {
         return Ok(None);
     }
     let Some((_, route)) = place_of(name, &entries, &hosts_with_ids(), &first_names()) else {
         bail!(
-            "{} is no host here but what a machine calls itself, and where that is is not known. \
-             If ssh gets there by that name: `imkr hosts add {}`",
+            "{} is no host here but what a machine calls itself, or did, and where that is is not \
+             known by this name. If ssh gets there by it: `imkr hosts add {}`",
             crate::plain::visible(name),
             crate::plain::word(name)
         );
     };
     Ok(Some(route))
+}
+
+/// Says where `name` leads if that is the register's word: the user may have
+/// meant what the DNS has for it.
+pub fn say_where(name: &str) {
+    if !routes().contains_key(name)
+        && let Ok(Some(route)) = registered_at(name)
+    {
+        eprintln!(
+            "imkr: {} is no host here but what the machine at {} calls itself: going there",
+            crate::plain::visible(name),
+            route.address
+        );
+    }
+}
+
+/// Notes the way to `name`, which becomes a host here, as the user goes there:
+/// from then on the name alone counts as theirs.
+pub fn note_way(name: &str) {
+    if let Ok(Some(route)) = registered_at(name) {
+        remember_route(name, route);
+    }
 }
 
 /// Whether ssh may go to `name` without the user having asked for it: to a
@@ -1541,17 +1594,39 @@ pub fn is_held_for(id: &str) -> Result<impl Fn(&str) -> bool + use<>> {
         .filter(|host| ids.get(host).is_some_and(|known| known.id == id))
         .collect();
     let own = user_name(id).and_then(|name| {
-        if !hosts.contains(&name) && ssh_names(&name) {
-            bail!("{name} is a name of the ssh config here, and may be another machine's");
+        if !hosts.contains(&name) && (is_host(&name) || ssh_names(&name)) {
+            bail!("{name} is a host of the user here, and may be another machine");
         }
         Ok(folded(&name))
     });
-    let own = match own {
-        Ok(name) => Some(name),
+    let mut names = match own {
+        Ok(name) => vec![name],
         Err(why) if hosts.is_empty() => return Err(why),
-        Err(_) => None,
+        Err(_) => Vec::new(),
     };
-    Ok(move |to: &str| own.as_ref() == Some(&folded(to)) || hosts.iter().any(|host| host == to))
+    // What was put there before it had another name.
+    let entries = register();
+    let others = hosts_with_ids();
+    let free = |name: &String| {
+        !entries.iter().any(|e| folded(&e.name) == *name) && !others.iter().any(|(h, _)| h == name)
+    };
+    let former = former_names().into_iter();
+    names.extend(
+        former
+            .filter(|(n, its)| its == id && free(n))
+            .map(|(n, _)| n),
+    );
+    Ok(move |to: &str| names.contains(&folded(to)) || hosts.iter().any(|host| host == to))
+}
+
+/// The same for a machine that logs in with a key set by hand and says it is
+/// `name`: it has a shell here anyway.
+pub fn is_held_for_name(name: &str) -> impl Fn(&str) -> bool + use<> {
+    let called = |e: &Entry| !e.removed && e.name == name;
+    let id = register().into_iter().find(called).map(|e| e.id);
+    let held = id.and_then(|id| is_held_for(&id).ok());
+    let name = name.to_owned();
+    move |to: &str| to == name || held.as_ref().is_some_and(|held| held(to))
 }
 
 /// Any machine can give another one a new name or say it is gone: what is
@@ -1589,7 +1664,7 @@ fn route_of(entry: &Entry) -> Option<Route> {
 }
 
 /// The IP address in `address`, which may say behind a "%" by which network it
-/// is reached, as in "fe80::5%eth0".
+/// is reached, as in `fe80::5%eth0`.
 fn ip_of(address: &str) -> Option<IpAddr> {
     let plain = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
     let ip = match address.split_once('%') {
@@ -2180,14 +2255,10 @@ pub fn reach_registered(name: &str) {
 /// Makes `entry` a host here, with its address where ssh does not know
 /// the name.
 fn take(entry: &Entry, from_register: bool) {
-    if !ssh_knows(&entry.name) && !entry.address.is_empty() {
-        remember_route(
-            &entry.name,
-            Route {
-                address: entry.address.clone(),
-                user: entry.user.clone(),
-            },
-        );
+    if !ssh_knows(&entry.name)
+        && let Some(route) = route_of(entry)
+    {
+        remember_route(&entry.name, route);
     }
     crate::client::remember_host(&entry.name);
     if !entry.id.is_empty() {

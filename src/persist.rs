@@ -1730,6 +1730,7 @@ mod tests {
             "hooks",
             "ids",
             "layouts",
+            "former-names",
             "names",
             "package",
             "places",
