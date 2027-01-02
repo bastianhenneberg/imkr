@@ -2076,6 +2076,43 @@ fn the_server_waits_for_a_change_to_the_register() {
     until("the host has its new name", || hosts().trim() == "gamma");
 }
 
+/// `imkr hosts rm ID` gives the host to the next machine of its name. A server
+/// that came in between dropped it.
+#[test]
+fn the_server_waits_until_a_machine_is_taken_out_wholly() {
+    let of = |id: &str, at: &str| serde_json::json!({ "name": "beta", "id": id, "at": 1, "address": at });
+    let both = [of(BOB, "100.64.0.5"), of(&"e".repeat(32), "100.64.0.9")];
+    let world = held_up("race-wholly", "q7-first", &both, &["beta"]);
+    let state = world.dir.join("state/imkr");
+    // So many names given up that `hosts rm` takes its time over them, once
+    // the machine is out of the register.
+    let former: serde_json::Map<_, _> = (0..20_000)
+        .map(|n| {
+            (
+                format!("old{n}"),
+                serde_json::json!({ "id": BOB, "at": now() }),
+            )
+        })
+        .collect();
+    let former = serde_json::Value::Object(former).to_string();
+    std::fs::write(state.join("machines/former-names.json"), former).unwrap();
+    // It has the register and stands still there, until the server waits too.
+    let names = std::fs::File::create(state.join("machines/names.lock")).unwrap();
+    names.lock().unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| world.imkr(&["hosts", "rm", BOB]));
+        std::thread::sleep(Duration::from_secs(1));
+        std::fs::write(world.dir.join("on"), "").unwrap();
+        std::thread::sleep(Duration::from_secs(1));
+        drop(names);
+    });
+    world.goes_on();
+    let read = |file: &str| std::fs::read_to_string(state.join(file)).unwrap_or_default();
+    let routes = read("host-routes.json");
+    assert!(read("hosts").contains("beta"), "{routes}");
+    assert!(routes.contains("100.64.0.9"), "{routes}");
+}
+
 /// The same between the answer of a machine that is no host yet and making it
 /// one: what the user said until then counts. How long that is, is up to the
 /// machine.

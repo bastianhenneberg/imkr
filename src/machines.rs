@@ -936,6 +936,11 @@ fn change_register_noting(
 ) -> (Vec<Entry>, crate::pairing::Changes) {
     // Held until the end; without it the change goes ahead unlocked.
     let _lock = register_lock();
+    change_locked(change)
+}
+
+/// The same for who has the `register_lock` already, for more than this.
+fn change_locked(change: impl FnOnce(&mut Vec<Entry>)) -> (Vec<Entry>, crate::pairing::Changes) {
     let before = stored_register();
     let mut entries = before.clone();
     heal_times(&mut entries, crate::persist::now());
@@ -1218,6 +1223,9 @@ pub fn meanings(name: &str) -> Vec<Entry> {
 /// machine's own word, so one that has the id or name of another goes with
 /// it and never stays for it (#2082).
 pub fn register_remove(name: &str) -> (Vec<(String, String)>, crate::pairing::Changes) {
+    // Held until its hosts are gone too: a server that goes through the register
+    // in between would take a host from the next machine of that name.
+    let _lock = register_lock();
     let ids = host_ids();
     // The machine first known by the name; what answers at a host can say it
     // is any other one.
@@ -1239,7 +1247,7 @@ pub fn register_remove(name: &str) -> (Vec<(String, String)>, crate::pairing::Ch
     };
     let hosts = hosts_of(name);
     let mut gone: Vec<(String, String)> = Vec::new();
-    let (_, changes) = change_register_noting(|entries| {
+    let (_, changes) = change_locked(|entries| {
         let now = crate::persist::now();
         // One without an id was not asked about (`meanings`).
         let meant = |e: &Entry| {
