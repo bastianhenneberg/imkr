@@ -885,6 +885,24 @@ pub(super) mod tests {
         }
     }
 
+    /// More helpers than the list of Claude Code shows: it says so behind `main`.
+    #[test]
+    fn the_line_to_one_of_many_helpers_is_not_the_agents_own() {
+        let many = include_str!("../fixtures/claude-2.1.233/helper-view-many-40.txt");
+        assert!(many.contains("◯ main ") && many.contains(" more"));
+        let app = blocked_at("claude", 42, many);
+        assert_eq!(app.panes[&7].input_line(), None, "{many}");
+        // However narrow the pane is.
+        let narrow = many.replace(&" ".repeat(24), " ");
+        assert!(narrow.contains("◯ main ↑ 2 more"));
+        let app = blocked_at("claude", 42, &narrow);
+        assert_eq!(app.panes[&7].input_line(), None, "{narrow}");
+        // A status line of the user's begins like that.
+        let own = many.replace("↑ 2 more", "· opus");
+        let app = blocked_at("claude", 42, &own);
+        assert_eq!(app.panes[&7].input_line().as_deref(), Some(""), "{own}");
+    }
+
     /// Two helper agents ask, and the agent itself stops or goes on meanwhile.
     #[test]
     fn a_question_on_the_screen_is_open_whatever_the_hooks_said_after_it() {

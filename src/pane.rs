@@ -226,10 +226,14 @@ fn is_named_rule(row: &str) -> bool {
 /// a helper the user looks at, and not to the agent: Claude Code names the helper
 /// in its upper end then, as it does a session. 2.1.358 says so in the empty line
 /// (`Message @general-purpose…`), and every version marks another than `main` in
-/// its list below.
+/// its list below. Of more than five helpers it says there how many are not shown:
+/// `◯ main    ↑ 2 more`.
 fn goes_to_a_helper(text: &[String], top: usize, bottom: usize) -> bool {
     let hint = text[top + 1].trim_start_matches(INPUT_PROMPTS).trim_start();
-    let other = |row: &String| row.trim_matches([' ', '❯']) == "◯ main";
+    let other = |row: &String| {
+        let after = row.trim_matches([' ', '❯']).strip_prefix("◯ main");
+        after.is_some_and(|rest| rest.is_empty() || rest.trim_start().starts_with('↑'))
+    };
     hint.starts_with("Message @") || text[bottom + 1..].iter().any(other)
 }
 
