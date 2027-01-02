@@ -262,20 +262,28 @@ add` it makes only itself known here, and not by a name your `~/.ssh/config` has
 of your `~/.ssh/config`, or whatever the DNS has for it. So it stands in front of the machine's agents
 only if it leads to that machine from here: as a host here that is it, or because the register has an
 address for it, which it has once the machine asked this one for its sessions, or was paired. ssh then
-goes to that address. Otherwise the name of the host it is here stands there. A machine that is neither
+goes to that address. Otherwise the name of the host it is here stands there. A machine that is neither,
+or that is called like an entry of your `~/.ssh/config` and is no host here, whatever its address,
 has no agents that can write here, and starts no session for a pane of its own; its user still is heard.
 Type `imkr hosts add NAME` here, which counts once it answers, or pair the two.
 
-The same goes for what you send. `imkr msg NAME:…` or `--host NAME` with a name that is no host here
+The same goes for what you send. `imkr msg NAME:…`, `imkr read NAME:…` or `--host NAME` with a name that is no host here
 (`imkr hosts` lists them) and not in your `~/.ssh/config`, but that a machine in the register has, goes to
 the address noted for that machine, and imkr says so: if you meant another machine that has this name in
 the DNS, `imkr hosts add NAME ADDRESS` it. With no address ssh is not started, a message waits in `imkr
-outbox` and imkr says that too. `imkr cp` goes to the same address as ssh, with your own key. Any other
-name you type goes to ssh as it is.
+outbox` and imkr says that too. `imkr cp` copies nothing to or from such a name before you `imkr hosts add`
+it, and goes to the same address as ssh then, with your own key. Any other name you type goes to ssh as it
+is, and an address always does, also if a machine calls itself by it. A machine called by an address, or by
+a name with more than plain letters, digits, `-`, `_` and `.`, becomes no host here by itself.
 
 A name a machine gave up, as it took another one, still is not handed to ssh. What waits under the last one
 it had is for that machine, and for a week the next machine that takes the name does not have it yet,
-unless it is a host here. If you want the name for a machine of your own, `imkr hosts add` it.
+unless it is a host here. Nor can it make itself the host of that name with `hosts add`, or of one that
+still is another machine's. If you want the name for a machine of your own, `imkr hosts add` it.
+
+`imkr hosts rm NAME` drops what waits in the outbox here for that machine and says how many messages that
+were, as the next machine of that name would get them. `imkr hosts add NAME` without an address brings back
+the very machine you took out, and says so; with an address the name is for the machine there.
 
 What the agents of a session report to a
 pane on a machine that is not known like this waits in the outbox too. It waits 24 hours, for the machine

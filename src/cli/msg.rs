@@ -61,7 +61,6 @@ pub fn cp(args: &[String]) -> Result<()> {
     let mut resolved = Vec::new();
     // Where ssh goes for that machine scp goes too.
     let mut at = |host: &str, path: &str| -> Result<String> {
-        crate::machines::say_where(host);
         let (its, host) = crate::machines::scp_to(host)?;
         options.extend(its);
         Ok(format!("{host}:{path}"))

@@ -1630,6 +1630,15 @@ fn registered_at(host: &str) -> Result<Option<Route>> {
     let (hosts, first) = (hosts_with_ids(), first_names());
     let place = place_of(name, &entries, &hosts, &first);
     let Some((_, mut route)) = place.filter(|(entry, _)| !was_anothers(name, &entry.id)) else {
+        if let Some(when) = taken_out(name) {
+            bail!(
+                "{} was taken out {when}, and its bare name may lead to another machine. `imkr \
+                 hosts add {}` brings back the one taken out; with an ADDRESS behind it the name \
+                 is for the machine there",
+                crate::plain::visible(name),
+                crate::plain::word(name)
+            );
+        }
         bail!(
             "{} is no host here but what a machine calls itself, or did, and where that is is not \
              known by this name. If ssh gets there by it: `imkr hosts add {}`",
@@ -1641,6 +1650,38 @@ fn registered_at(host: &str) -> Result<Option<Route>> {
         login.clone_into(&mut route.user);
     }
     Ok(Some(route))
+}
+
+/// When the machine that `imkr hosts add NAME` brings back was taken out, as in
+/// "today at 13:40"; `None` if none is out by that name, or one is in.
+pub fn taken_out(name: &str) -> Option<String> {
+    let entries = register();
+    let (out, live): (Vec<&Entry>, Vec<&Entry>) = entries
+        .iter()
+        .filter(|e| e.name == name)
+        .partition(|e| e.removed);
+    let at = out.iter().map(|e| e.at).max().filter(|_| live.is_empty())?;
+    Some(match crate::protocol::chrono_like(at) {
+        // A time of day is one of today.
+        Some(time) if time.contains(':') => format!("today at {time}"),
+        Some(day) => format!("on {day}"),
+        None => "before".to_owned(),
+    })
+}
+
+/// Says that `name`, taken out `when`, is back in by the user's word, and where
+/// that is: after `hosts rm` the user may have meant another machine by it.
+pub fn say_back(name: &str, when: &str) {
+    let at = match registered_at(name) {
+        Ok(Some(route)) => format!(", at {}", route.address),
+        _ => String::new(),
+    };
+    eprintln!(
+        "imkr: {} was taken out {when}: that very machine is back in{at}. For another one: `imkr \
+         hosts rm {word}`, then `imkr hosts add {word} ADDRESS`",
+        crate::plain::visible(name),
+        word = crate::plain::word(name)
+    );
 }
 
 /// Says where `name` leads if that is the register's word: the user may have
@@ -1672,6 +1713,17 @@ pub fn note_way(name: &str) {
 /// imkr's are for its own commands only, and end at the gate there.
 pub fn scp_to(host: &str) -> Result<(Vec<String>, String)> {
     refuse_past_the_gate(&crate::plain::visible(host))?;
+    // A file is more than a message: not to a machine for its own word alone,
+    // where the user may mean what the DNS has for the name.
+    if registered_at(host)?.is_some() {
+        let name = host.rsplit_once('@').map_or(host, |(_, name)| name);
+        bail!(
+            "{} is no host here but what a machine calls itself: no file goes there until you \
+             `imkr hosts add {}`",
+            crate::plain::visible(name),
+            crate::plain::word(name)
+        );
+    }
     let Some(route) = way_to(host)? else {
         return Ok((Vec::new(), host.to_owned()));
     };

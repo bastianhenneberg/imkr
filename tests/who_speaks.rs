@@ -1677,6 +1677,61 @@ fn what_waits_for_a_machine_taken_out_is_dropped() {
     }
 }
 
+/// imkr's own advice led back to the machine just taken out, without a word.
+#[test]
+fn a_machine_taken_out_comes_back_with_a_word() {
+    let world = World::with("back", &[], |dir| {
+        let entries = serde_json::json!([
+            { "name": "q7-nas", "id": BOB, "at": 1, "address": "100.64.0.5" },
+        ]);
+        known_here(dir, &entries, &[]);
+        tells(dir, BOB, &serde_json::json!([]));
+    });
+    world.imkr(&["hosts", "rm", "q7-nas"]);
+    let said = world.imkr(&["msg", "q7-nas:s/0", "hello"]);
+    let out = "q7-nas was taken out today at ";
+    assert!(said.contains(out) && said.contains("brings back"), "{said}");
+    let add = || {
+        let mut imkr = command(&world.dir, env!("CARGO_BIN_EXE_imkr"));
+        let out = imkr.args(["hosts", "add", "q7-nas"]).output().unwrap();
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let said = add();
+    assert!(
+        said.contains(out) && said.contains("back in, at 100.64.0.5"),
+        "{said}"
+    );
+    assert_eq!(said.lines().count(), 1, "{said}");
+    // Once in there is nothing to say.
+    assert_eq!(add(), "");
+}
+
+/// `read` goes to the machine the register has for a name, as `msg` does, and
+/// says so. A host here is the user's, whatever else has that name.
+#[test]
+fn reading_says_where_it_goes() {
+    let world = World::with("reads", &[], |dir| {
+        let entries = serde_json::json!([
+            { "name": "q7-nas", "id": BOB, "at": 1, "address": "100.64.0.5" },
+            { "name": "q8-nas", "id": "c".repeat(32), "at": 1, "address": "100.64.0.7" },
+        ]);
+        known_here(dir, &entries, &[("q8-nas", NOBODY)]);
+    });
+    for (to, asks, told) in [
+        ("q7-nas", "-- 100.64.0.5 ", true),
+        ("q8-nas", "-- q8-nas ", false),
+    ] {
+        let mut imkr = command(&world.dir, env!("CARGO_BIN_EXE_imkr"));
+        let read = imkr.args(["read", &format!("{to}:s/0")]);
+        let said = read.output().unwrap().stderr;
+        let said = String::from_utf8_lossy(&said).into_owned();
+        assert_eq!(said.contains("going there"), told, "{to}: {said}");
+        let asked = std::fs::read_to_string(world.dir.join("ls.asked")).unwrap_or_default();
+        let to_it = |line: &str| line.contains(asks) && line.contains(" read ");
+        assert!(asked.lines().any(to_it), "{to}: {asked}");
+    }
+}
+
 /// A host from the register takes the new name of its machine by itself, but
 /// not one that was another's until lately.
 #[test]

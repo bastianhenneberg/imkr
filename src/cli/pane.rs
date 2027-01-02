@@ -263,6 +263,7 @@ pub fn read(args: &[String]) -> Result<()> {
             if as_shown {
                 args.push("--as-shown");
             }
+            crate::machines::say_where(&machine);
             let out = client::remote_output(&machine, &args, "")?;
             print!("{}", crate::plain::output(&out));
             return Ok(());

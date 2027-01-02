@@ -577,6 +577,7 @@ fn a_file_goes_where_ssh_does() {
         { "name": "nas", "id": "b".repeat(32), "at": 1, "address": "100.64.0.5", "user": "me" },
         { "name": "near", "id": "c".repeat(32), "at": 1, "address": "fe80::5" },
         { "name": "lost", "id": "d".repeat(32), "at": 1 },
+        { "name": "192.168.1.20", "id": "f".repeat(32), "at": 1, "address": "100.64.0.9" },
         { "name": "sly", "id": "e".repeat(32), "at": 1, "address": "100.64.0.6", "user": "prod:" },
     ]);
     std::fs::write(machines.join("register.json"), register.to_string()).unwrap();
@@ -587,27 +588,39 @@ fn a_file_goes_where_ssh_does() {
         let out = imkr.stdin(Stdio::null()).output().unwrap();
         (world.asked().trim().to_owned(), err(&out))
     };
+    // A name only a machine gives itself gets a message, but no file.
+    for to in ["nas:x", "you@nas:x"] {
+        let (asked, said) = copied(to);
+        assert!(
+            asked.is_empty() && said.contains("`imkr hosts add nas`"),
+            "{asked} {said}"
+        );
+    }
+    // What the user types as an address is one, and "far" is no machine's.
+    for to in ["far:x", "192.168.1.20:x", "root@192.168.1.20:x"] {
+        assert_eq!(copied(to).0, format!("-rp brief.md {to}"));
+    }
+    let state = world.dir.join("state/imkr");
+    let routes = serde_json::json!({
+        "nas": { "address": "100.64.0.5", "user": "me" }, "near": { "address": "fe80::5" },
+        "sly": { "address": "100.64.0.6", "user": "prod:" },
+    });
+    std::fs::write(state.join("host-routes.json"), routes.to_string()).unwrap();
+    std::fs::write(state.join("hosts"), "nas\nnear\nsly\n").unwrap();
     let (asked, _) = copied("nas:x");
     assert!(asked.ends_with(" brief.md me@100.64.0.5:x"), "{asked}");
     assert!(!asked.contains(" -l "), "{asked}");
     let (asked, _) = copied("near:x");
     assert!(asked.ends_with(" brief.md [fe80::5]:x"), "{asked}");
+    // A host here is the same machine with a login before it.
     let (asked, _) = copied("you@nas:x");
     assert!(asked.ends_with(" brief.md you@100.64.0.5:x"), "{asked}");
-    assert_eq!(copied("far:x").0, "-rp brief.md far:x");
     // scp would take that login for the machine.
     let (asked, said) = copied("sly:x");
     assert!(
         asked.is_empty() && said.contains("cannot log in as"),
         "{asked} {said}"
     );
-    // A host here is the same machine with a login before it.
-    let state = world.dir.join("state/imkr");
-    let routes = serde_json::json!({ "nas": { "address": "100.64.0.7", "user": "me" } });
-    std::fs::write(state.join("host-routes.json"), routes.to_string()).unwrap();
-    std::fs::write(state.join("hosts"), "nas\n").unwrap();
-    let (asked, _) = copied("you@nas:x");
-    assert!(asked.ends_with(" brief.md you@100.64.0.7:x"), "{asked}");
     let (asked, said) = copied("lost:x");
     assert!(
         asked.is_empty() && said.contains("hosts add lost"),

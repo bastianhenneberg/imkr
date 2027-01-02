@@ -80,10 +80,16 @@ pub fn hosts(args: &[String]) -> Result<()> {
             }
             let typed = std::env::var_os(crate::pairing::GATED_ENV).is_none();
             let open = typed && !route.address.is_empty();
-            if route.address.is_empty() {
-                crate::machines::say_where(name);
-            }
+            let out = crate::machines::taken_out(name);
             crate::machines::register_add(name, &route)?;
+            if route.address.is_empty() {
+                match out {
+                    Some(when) if crate::machines::taken_out(name).is_none() => {
+                        crate::machines::say_back(name, &when);
+                    }
+                    _ => crate::machines::say_where(name),
+                }
+            }
             if !route.address.is_empty() {
                 crate::machines::remember_route(name, route);
             }
