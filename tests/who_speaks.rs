@@ -1579,15 +1579,20 @@ fn a_machine_adds_itself_by_no_name_of_another_one() {
 /// there, and is not asked in its place.
 #[test]
 fn an_address_typed_here_is_no_name_of_a_machine() {
-    let (carol, zed) = ("c".repeat(32), "f".repeat(32));
+    let (carol, eve, zed) = ("c".repeat(32), "9".repeat(32), "f".repeat(32));
+    let hal = "8".repeat(32);
     let world = World::with("addr-name", &[], |dir| {
         let entries = serde_json::json!([
             { "name": "192.168.1.20", "id": BOB, "at": 1, "address": "100.64.0.5" },
             { "name": "100.64.9", "id": carol, "at": 1, "address": "100.64.0.7" },
             { "name": "192.168.1.22", "id": "e".repeat(32), "at": 1, "address": "100.64.0.8" },
+            { "name": "localhost", "id": eve, "at": 1, "address": "100.64.0.4" },
+            { "name": "ip6-loopback", "id": hal, "at": 1, "address": "100.64.0.4" },
             { "name": "zeta", "id": zed, "at": 1, "address": "100.64.0.6" },
         ]);
         let hosts = [
+            ("eve", eve.as_str()),
+            ("hal", &hal),
             ("bob", BOB),
             ("carol", &carol),
             ("192.168.1.22", ""),
@@ -1597,6 +1602,8 @@ fn an_address_typed_here_is_no_name_of_a_machine() {
         let ids = serde_json::json!({
             "bob": { "id": BOB, "from_register": true },
             "carol": { "id": carol },
+            "eve": { "id": eve, "from_register": true },
+            "hal": { "id": hal, "from_register": true },
             "zed": { "id": zed, "from_register": true },
         });
         let machines = dir.join("state/imkr/machines");
@@ -1605,7 +1612,13 @@ fn an_address_typed_here_is_no_name_of_a_machine() {
         let former = serde_json::json!({ "192.168.1.21": { "id": carol, "at": now() } });
         std::fs::write(machines.join("former-names.json"), former.to_string()).unwrap();
     });
-    let typed = ["192.168.1.20", "100.64.9", "192.168.1.21"];
+    let typed = [
+        "192.168.1.20",
+        "100.64.9",
+        "192.168.1.21",
+        "localhost",
+        "ip6-loopback",
+    ];
     held_here(&world, &typed);
     let asked = || std::fs::read_to_string(world.dir.join("ls.asked")).unwrap_or_default();
     for to in typed {
@@ -1621,10 +1634,14 @@ fn an_address_typed_here_is_no_name_of_a_machine() {
         }
     }
     let sent = |line: &&str| line.contains(" msg ") || line.contains(" read ");
-    let astray = |line: &str| line.contains("100.64.0.5 ") || line.contains("100.64.0.7 ");
+    let astray = |line: &str| {
+        ["4 ", "5 ", "7 "]
+            .iter()
+            .any(|at| line.contains(&format!("100.64.0.{at}")))
+    };
     assert!(!asked().lines().filter(sent).any(astray), "{}", asked());
-    assert_eq!(takes(&world, BOB, &typed), [false; 3]);
-    assert_eq!(takes(&world, &carol, &typed), [false; 3]);
+    assert_eq!(takes(&world, BOB, &typed), [false; 5]);
+    assert_eq!(takes(&world, &carol, &typed), [false; 5]);
     // Nor does the register make such a name a host, or lead one elsewhere.
     let state = world.dir.join("state/imkr");
     let read = |file: &str| std::fs::read_to_string(state.join(file)).unwrap_or_default();
@@ -1634,6 +1651,8 @@ fn an_address_typed_here_is_no_name_of_a_machine() {
     let (hosts, routes) = (read("hosts"), read("host-routes.json"));
     assert!(hosts.contains("bob"), "{hosts}");
     assert!(!hosts.contains("192.168.1.20"), "{hosts}");
+    assert!(!hosts.contains("localhost"), "{hosts}");
+    assert!(!hosts.contains("loopback"), "{hosts}");
     assert!(!routes.contains("192.168"), "{routes}");
 }
 

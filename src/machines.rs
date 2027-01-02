@@ -1446,7 +1446,26 @@ pub fn host_name(name: &str) -> Result<()> {
     if is_address(name) {
         bail!("{name} is an address: give that machine another `name` in its config");
     }
-    Ok(())
+    not_here(name)
+}
+
+/// Whether `name` says by itself where it leads, whatever machine calls itself
+/// so: an address, or this machine.
+fn says_where(name: &str) -> bool {
+    let word = folded(name);
+    is_address(name) || word == folded(&crate::protocol::machine_name()) || is_loopback(&word)
+}
+
+/// Whether `name`, `folded`, is one that `/etc/hosts` has for this machine.
+fn is_loopback(name: &str) -> bool {
+    let names = [
+        "localhost",
+        "localhost4",
+        "localhost6",
+        "ip6-localhost",
+        "ip6-loopback",
+    ];
+    name.split('.').any(|part| names.contains(&part))
 }
 
 /// Refuses a name that reads as this machine.
@@ -1454,6 +1473,7 @@ fn not_here(name: &str) -> Result<()> {
     let name = folded(name);
     if name == folded(&crate::protocol::machine_name())
         || name.contains("localhost")
+        || is_loopback(&name)
         || is_own_address(&name)
     {
         bail!("it goes by this machine's own name; give one of them another `name` in its config");
@@ -1605,16 +1625,17 @@ fn is_host(name: &str) -> bool {
 /// Where the machine is that here only calls itself `name`: at the address the
 /// register has for it. Never where the bare name leads, as it picked that
 /// itself and another machine may be reached by it (#2105); an error if there
-/// is no address. `None` for a name that is the user's: an address, a host
-/// here, one of their ssh config, or one no machine in the register has or had.
-/// A login before an "@" is the one to take there.
+/// is no address. `None` for a name that is the user's: an address or this
+/// machine's (`says_where`), a host here, one of their ssh config, or one no
+/// machine in the register has or had. A login before an "@" is the one to take
+/// there.
 fn registered_at(host: &str) -> Result<Option<Route>> {
     let (login, name) = match host.rsplit_once('@') {
         Some((login, name)) => (Some(login), name),
         None => (None, host),
     };
     // What a machine calls itself does not move an address the user types.
-    if is_address(name) {
+    if says_where(name) {
         return Ok(None);
     }
     let own = crate::protocol::machine_id();
@@ -2441,7 +2462,7 @@ pub fn settle() -> Vec<String> {
                 }
             };
             if is_it
-                && !is_address(&entry.name)
+                && !says_where(&entry.name)
                 && let Some(route) = route_of(entry)
                 && !ssh_knows(&entry.name)
             {
@@ -2505,7 +2526,7 @@ pub fn settle() -> Vec<String> {
 /// start a session on: ssh is to reach it at the register's address
 /// unless it knows the name.
 pub fn reach_registered(name: &str) {
-    if is_address(name) || ssh_knows(name) || routes().contains_key(name) {
+    if says_where(name) || ssh_knows(name) || routes().contains_key(name) {
         return;
     }
     if let Some((_, route)) = place_of(name, &register(), &hosts_with_ids(), &first_names()) {

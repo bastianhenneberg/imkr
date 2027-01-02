@@ -81,8 +81,8 @@
   - **Changed:** ssh is never given the bare name a machine gave itself (#2105). What was for a paired machine
     that called itself `nas` or `prod`, such as your answer or the report of a bee, went to whatever your
     ssh config or the DNS has for that name, also after an honest rename. Now it goes to the address known
-    for that machine, or waits in `imkr outbox` until it asks; `imkr cp` copies nothing there until you
-    type `imkr hosts add NAME`. An address you type always goes there, also if a machine calls itself by it. A
+    for that machine, or waits in `imkr outbox` until it asks; `imkr cp` copies nothing there while it
+    is no host here. An address or `localhost` you type always goes there, also if a machine calls itself by it. A
     name it gave up is not the next machine's for a week. The agents of a paired machine write here only under
     a name that leads to it; those of one that is no host here and has no known address, or that is called
     like an entry of your ssh config, cannot, until you type `imkr hosts add NAME` or pair the two. Such a

@@ -271,9 +271,10 @@ The same goes for what you send. `imkr msg NAME:…`, `imkr read NAME:…` or `-
 (`imkr hosts` lists them) and not in your `~/.ssh/config`, but that a machine in the register has, goes to
 the address noted for that machine, and imkr says so: if you meant another machine that has this name in
 the DNS, `imkr hosts add NAME ADDRESS` it. With no address ssh is not started, a message waits in `imkr
-outbox` and imkr says that too. `imkr cp` copies nothing to or from such a name before you `imkr hosts add`
-it, and goes to the same address as ssh then, with your own key. Any other name you type goes to ssh as it
-is, and an address always does, also if a machine calls itself by it. A machine called by an address, or by
+outbox` and imkr says that too. `imkr cp` copies nothing to or from such a name while it is no host here,
+and goes to the same address as ssh then, with your own key. A machine of the register becomes a host by itself
+once this one reaches it and an imkr answers there; `imkr hosts add` does it at once. Any other name you type goes to ssh as it
+is, and an address or `localhost` always does, also if a machine calls itself by it. A machine called by an address, or by
 a name with more than plain letters, digits, `-`, `_` and `.`, becomes no host here by itself.
 
 A name a machine gave up, as it took another one, still is not handed to ssh. What waits under the last one
