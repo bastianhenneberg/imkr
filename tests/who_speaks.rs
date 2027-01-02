@@ -1958,7 +1958,9 @@ fn a_machine_opened_by_its_name_stays_where_the_register_has_it() {
     let state = world.dir.join("state/imkr");
     let read = |file: &str| std::fs::read_to_string(state.join(file)).unwrap_or_default();
     let open = ["--host", "q7-nas", "-s", "default"];
-    let (mut client, _reader, _writer) = world.at_terminal(&open, &[("TERM", "xterm-256color")]);
+    let (mut client, mut reader, _writer) = world.at_terminal(&open, &[("TERM", "xterm-256color")]);
+    // On macOS a program does not end before someone read what it wrote there.
+    std::thread::spawn(move || std::io::copy(&mut reader, &mut std::io::sink()));
     until("it is a host", || read("hosts").contains("q7-nas"));
     let routes = read("host-routes.json");
     let _ = client.kill();
