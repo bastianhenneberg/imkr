@@ -1,11 +1,13 @@
 //! What imkr's client shows its session on: instead of a terminal a grid,
 //! which the window paints. The client writes and waits on threads of its
-//! own; the window only ever takes the lock to read.
+//! own, and one more unpacks pictures; the window only ever takes the lock
+//! to read.
 
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
 use std::time::Instant;
 
 use futures::channel::mpsc::UnboundedSender;
@@ -41,7 +43,9 @@ pub struct Room {
 }
 
 pub struct Screen {
-    grid: Mutex<Grid>,
+    seen: Arc<Seen>,
+    /// Wakes the thread that unpacks, and ends it with the screen.
+    unpack: SyncSender<()>,
     room: Mutex<Room>,
     /// Gone once the client gave the screen back: then nothing more is
     /// typed, and a `next_event` that waits ends.
@@ -49,6 +53,11 @@ pub struct Screen {
     events: Mutex<Receiver<Event>>,
     /// How many of them nobody took yet.
     waiting: AtomicUsize,
+}
+
+/// What the window paints, and how it hears of it.
+struct Seen {
+    grid: Mutex<Grid>,
     window: UnboundedSender<Told>,
     /// The window was told of a picture it has not looked at.
     told: AtomicBool,
@@ -71,7 +80,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Screen {
     pub fn new(room: Room, window: UnboundedSender<Told>) -> Self {
         let (typed, events) = channel();
-        Self {
+        // One is enough: whoever is woken looks at all there is.
+        let (unpack, woken) = sync_channel(1);
+        let seen = Arc::new(Seen {
             grid: Mutex::new(Grid {
                 parser: Parser::new(room.rows, room.cols, 0),
                 copies: Osc52Scanner::default(),
@@ -79,12 +90,26 @@ impl Screen {
                 pictures: Pictures::default(),
                 drawn: Instant::now(),
             }),
+            window,
+            told: AtomicBool::new(false),
+        });
+        // Held only while it works, so the pictures go with the screen.
+        let held = Arc::downgrade(&seen);
+        thread::spawn(move || {
+            while woken.recv().is_ok() {
+                let Some(seen) = held.upgrade() else {
+                    return;
+                };
+                seen.unpack();
+            }
+        });
+        Self {
+            seen,
+            unpack,
             room: Mutex::new(room),
             typed: Mutex::new(Some(typed)),
             events: Mutex::new(events),
             waiting: AtomicUsize::new(0),
-            window,
-            told: AtomicBool::new(false),
         }
     }
 
@@ -102,7 +127,7 @@ impl Screen {
         if std::mem::replace(&mut *lock(&self.room), room) == room {
             return false;
         }
-        lock(&self.grid).parser.set_size(room.rows, room.cols);
+        lock(&self.seen.grid).parser.set_size(room.rows, room.cols);
         self.send(Event::Resize(room.cols, room.rows));
         true
     }
@@ -110,47 +135,64 @@ impl Screen {
     /// Reads the picture as it is now, and when it was complete.
     pub fn look<T>(&self, read: impl FnOnce(&Parser, Instant) -> T) -> T {
         // Before the lock: a picture that comes after it is told again.
-        self.told.store(false, Ordering::Release);
-        let grid = lock(&self.grid);
+        self.seen.told.store(false, Ordering::Release);
+        let grid = lock(&self.seen.grid);
         read(&grid.parser, grid.drawn)
     }
 
     /// The pictures to paint over it, and where.
     pub fn pictures(&self) -> Vec<(Place, Shown)> {
-        let grid = lock(&self.grid);
+        let grid = lock(&self.seen.grid);
         grid.pictures.shown(grid.parser.size())
     }
 
     /// The client ended, for `reason` if the user did not want it.
     pub fn ended(&self, reason: Option<String>) {
-        let _ = self.window.unbounded_send(Told::Ended(reason));
+        let _ = self.seen.window.unbounded_send(Told::Ended(reason));
     }
 
     fn show(&self, written: &[u8]) {
-        let (copies, jobs) = {
-            let mut grid = lock(&self.grid);
+        let (copies, pictures) = {
+            let mut grid = lock(&self.seen.grid);
             let pictures = grid.write(written);
             // What a terminal would answer. Nobody asks here, and it must
             // not pile up.
             drop(grid.parser.answers());
             grid.drawn = Instant::now();
-            let jobs = if pictures {
-                grid.pictures.jobs()
-            } else {
-                Vec::new()
-            };
-            (grid.copies.feed(written), jobs)
+            (grid.copies.feed(written), pictures)
         };
-        // Here, as it takes a while: the window goes on meanwhile.
-        for job in jobs {
-            let unpacked = job.run();
-            lock(&self.grid).pictures.done(&job, unpacked);
+        if pictures {
+            let _ = self.unpack.try_send(());
         }
         for text in copies.iter().filter_map(|copy| copied(copy)) {
             if !text.is_empty() {
-                let _ = self.window.unbounded_send(Told::Copied(text));
+                let _ = self.seen.window.unbounded_send(Told::Copied(text));
             }
         }
+        self.seen.tell();
+    }
+}
+
+impl Seen {
+    /// Unpacks what is to be seen, one after the other. It takes a while, and
+    /// what the session writes meanwhile is shown: what is next is asked
+    /// anew each time.
+    fn unpack(&self) {
+        loop {
+            let job = lock(&self.grid).pictures.next_job();
+            if let Some(job) = &job {
+                let unpacked = job.run();
+                lock(&self.grid).pictures.done(job, unpacked);
+            }
+            // Also that there is no room for one.
+            self.tell();
+            if job.is_none() {
+                return;
+            }
+        }
+    }
+
+    fn tell(&self) {
         if !self.told.swap(true, Ordering::AcqRel) {
             let _ = self.window.unbounded_send(Told::Picture);
         }
@@ -177,6 +219,9 @@ impl Grid {
             }
         }
         self.commands.shorten(LONGEST_COMMAND);
+        if pictures {
+            self.pictures.settle();
+        }
         pictures
     }
 }
@@ -260,13 +305,17 @@ impl Write for Output<'_> {
 #[cfg(test)]
 mod tests {
     use super::{Room, Screen, Told};
-    use crate::pictures::Shown;
+    use crate::pictures::{Place, Shown};
+    use base64::Engine;
+    use base64::prelude::BASE64_STANDARD;
+    use flate2::Compression;
+    use flate2::write::ZlibEncoder;
     use futures::channel::mpsc::{UnboundedReceiver, unbounded};
     use imkr::embed::Surface;
     use imkr::embed::event::Event;
     use std::io::Write;
     use std::sync::Arc;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     const ROOM: Room = Room {
         cols: 20,
@@ -285,6 +334,44 @@ mod tests {
         out.flush().unwrap();
     }
 
+    /// What there is to see once something is.
+    fn unpacked(screen: &Screen) -> Vec<(Place, Shown)> {
+        let until = Instant::now() + Duration::from_secs(20);
+        loop {
+            let pictures = screen.pictures();
+            if !pictures.is_empty() {
+                return pictures;
+            }
+            assert!(Instant::now() < until, "no picture");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// A session with a large picture in one pane goes on in the others.
+    #[test]
+    fn nothing_waits_for_a_picture_to_be_unpacked() {
+        let (screen, mut told) = screen();
+        // 64 MiB, which takes a while.
+        let packed = {
+            let mut out = ZlibEncoder::new(Vec::new(), Compression::fast());
+            out.write_all(&vec![0; 4096 * 4096 * 4]).unwrap();
+            BASE64_STANDARD.encode(out.finish().unwrap())
+        };
+        let sent = format!("\x1b_Ga=t,i=1,f=32,s=4096,v=4096,o=z;{packed}\x1b\\");
+        written(&screen, sent.as_bytes());
+        written(&screen, b"\x1b_Ga=p,i=1,p=1,c=2,r=1,C=1\x1b\\");
+        written(&screen, b"goes on");
+        assert_eq!(screen.look(|grid, _| grid.contents()).trim(), "goes on");
+        assert!(screen.pictures().is_empty(), "it was waited for");
+        while told.try_recv().is_ok() {}
+        assert!(matches!(unpacked(&screen)[..], [(_, Shown::Picture(_))]));
+        let until = Instant::now() + Duration::from_secs(5);
+        while told.try_recv().is_err() {
+            assert!(Instant::now() < until, "the window does not know");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn a_picture_is_taken_out_of_what_is_written() {
         let (screen, _told) = screen();
@@ -296,7 +383,7 @@ mod tests {
         );
         let text = screen.look(|grid, _| grid.contents());
         assert_eq!(text.trim_start_matches('\n'), "   beforeafter");
-        let pictures = screen.pictures();
+        let pictures = unpacked(&screen);
         let (place, shown) = &pictures[0];
         assert_eq!((place.row, place.col, place.cols, place.rows), (1, 4, 2, 1));
         assert!(matches!(shown, Shown::Picture(_)), "{shown:?}");
@@ -309,7 +396,7 @@ mod tests {
     #[test]
     fn a_command_without_end_is_not_kept() {
         let (screen, _told) = screen();
-        let held = || super::lock(&screen.grid).commands.room();
+        let held = || super::lock(&screen.seen.grid).commands.room();
         written(&screen, b"\x1b_Ga=t,i=1,f=100;");
         let piece = vec![b'A'; 300 << 10];
         for _ in 0..10 {

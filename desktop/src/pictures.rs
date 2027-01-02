@@ -3,7 +3,7 @@
 //! unpacked before it is known to be small enough, and a command that names
 //! a file instead of bringing its picture opens none.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Cursor, Read};
 use std::sync::Arc;
 
@@ -11,7 +11,7 @@ use base64::Engine;
 use base64::alphabet::STANDARD;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use flate2::read::ZlibDecoder;
-use gpui_kit::RenderImage;
+use gpui_kit::{DevicePixels, ImageId, RenderImage};
 use image::codecs::png::PngDecoder;
 use image::{DynamicImage, Frame, ImageDecoder, Limits, RgbaImage};
 use imkr::embed::graphics::Command;
@@ -61,7 +61,7 @@ impl Refused {
 }
 
 /// The cells a picture fills.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Place {
     pub row: u16,
     pub col: u16,
@@ -123,6 +123,9 @@ pub struct Job {
     image: u32,
     nth: u64,
     sent: Arc<Sent>,
+    /// Where it was to be shown, and when, by the count of pictures shown.
+    places: BTreeSet<Place>,
+    since: u64,
 }
 
 #[derive(Default)]
@@ -132,7 +135,12 @@ pub struct Pictures {
     here: BTreeMap<u32, Picture>,
     /// By picture and place, as the server numbers them.
     places: BTreeMap<(u32, u32), Place>,
+    /// What was last seen in the cells of each place. It stays there until
+    /// the picture that replaces it is unpacked.
+    seen: BTreeMap<Place, Arc<RenderImage>>,
     count: u64,
+    /// When the screen was last cleared, by the same count.
+    cleared: u64,
 }
 
 impl Pictures {
@@ -151,6 +159,25 @@ impl Pictures {
     /// The screen was cleared, which takes what is shown on it along.
     pub fn cleared(&mut self) {
         self.places.clear();
+        self.seen.clear();
+        self.count += 1;
+        self.cleared = self.count;
+    }
+
+    /// What was written is read to its end, with what it puts in the place
+    /// of something else.
+    pub fn settle(&mut self) {
+        let before = std::mem::take(&mut self.seen);
+        for ((image, _), place) in &self.places {
+            let seen = match self.here.get(image).map(|picture| &picture.state) {
+                Some(State::Unpacked(picture)) => Some(picture),
+                Some(State::Packed) => before.get(place),
+                _ => None,
+            };
+            if let Some(seen) = seen {
+                self.seen.insert(*place, Arc::clone(seen));
+            }
+        }
     }
 
     fn receive(&mut self, command: &Command) {
@@ -262,61 +289,94 @@ impl Pictures {
         }
     }
 
-    /// What has a place and is still to be unpacked, as far as there is room
-    /// for it. Pictures without a place make some, the ones not shown for
-    /// longest first.
-    pub fn jobs(&mut self) -> Vec<Job> {
+    /// The next picture that has a place and is still to be unpacked, as
+    /// things are now, if there is room for it. Pictures without a place
+    /// make some, the ones not shown for longest first.
+    pub fn next_job(&mut self) -> Option<Job> {
         self.count += 1;
         let mut wanted: Vec<u32> = self.places.keys().map(|(image, _)| *image).collect();
         wanted.dedup();
-        let mut jobs = Vec::new();
+        for image in &wanted {
+            if let Some(picture) = self.here.get_mut(image) {
+                picture.shown = self.count;
+            }
+        }
+        let mut taken = self.unpacked();
         for image in wanted {
-            let Some(picture) = self.here.get_mut(&image) else {
+            let Some(picture) = self.here.get(&image) else {
                 continue;
             };
-            picture.shown = self.count;
-            if !matches!(
+            let waits = matches!(
                 picture.state,
                 State::Packed | State::Refused(Refused::NoRoom)
-            ) {
+            );
+            let (Some(sent), true) = (picture.sent.clone(), waits) else {
                 continue;
+            };
+            let nth = picture.nth;
+            let needs = sent.unpacked() + SPARE;
+            while taken + needs > MOST_UNPACKED && self.let_go() {
+                taken = self.unpacked();
             }
-            if let Some(sent) = &picture.sent {
-                jobs.push(Job {
+            if taken + needs <= MOST_UNPACKED {
+                let places = self.places.range(places_of(image));
+                return Some(Job {
                     image,
-                    nth: picture.nth,
-                    sent: Arc::clone(sent),
+                    nth,
+                    sent,
+                    places: places.map(|(_, place)| *place).collect(),
+                    since: self.count,
                 });
             }
-        }
-        if jobs.is_empty() {
-            return jobs;
-        }
-        let mut taken: usize = self.here.values().map(Picture::takes).sum();
-        jobs.retain(|job| {
-            let needs = job.sent.unpacked() + SPARE;
-            while taken + needs > MOST_UNPACKED {
-                let idle = self.here.values_mut();
-                let idle = idle.filter(|p| p.shown != self.count && p.takes() > 0);
-                let Some(longest) = idle.min_by_key(|p| p.shown) else {
-                    break;
-                };
-                taken -= longest.takes();
-                longest.state = State::Packed;
-            }
-            let fits = taken + needs <= MOST_UNPACKED;
-            if fits {
-                taken += needs;
-            } else if let Some(picture) = self.here.get_mut(&job.image) {
+            if let Some(picture) = self.here.get_mut(&image) {
                 picture.state = State::Refused(Refused::NoRoom);
             }
-            fits
-        });
-        jobs
+        }
+        None
     }
 
-    /// `job` is done. Its picture may be gone by now.
+    /// Of `MOST_UNPACKED`. What is here is mostly seen too, and counts once.
+    fn unpacked(&self) -> usize {
+        let seen = self.seen.values().map(|picture| {
+            let size = picture.size(0);
+            let side = |side: DevicePixels| usize::try_from(side.0).unwrap_or_default();
+            (picture.id, side(size.width) * side(size.height) * 4 + SPARE)
+        });
+        let here = self.here.values().filter_map(|picture| {
+            let State::Unpacked(unpacked) = &picture.state else {
+                return None;
+            };
+            Some((unpacked.id, picture.sent.as_ref()?.unpacked() + SPARE))
+        });
+        let all: HashMap<ImageId, usize> = seen.chain(here).collect();
+        all.values().sum()
+    }
+
+    /// Of something unpacked that need not be. Whether there was any.
+    fn let_go(&mut self) -> bool {
+        let here = self.here.values_mut();
+        let idle = here.filter(|picture| {
+            picture.shown != self.count && matches!(picture.state, State::Unpacked(_))
+        });
+        if let Some(longest) = idle.min_by_key(|picture| picture.shown) {
+            longest.state = State::Packed;
+            return true;
+        }
+        !std::mem::take(&mut self.seen).is_empty()
+    }
+
+    /// `job` is done. Its picture may be replaced by now, and the next one
+    /// too before it is unpacked: then this is the newest there is to see.
     pub fn done(&mut self, job: &Job, unpacked: Result<Arc<RenderImage>, Refused>) {
+        if let Ok(unpacked) = &unpacked
+            && job.since > self.cleared
+        {
+            for place in self.places.values() {
+                if job.places.contains(place) {
+                    self.seen.insert(*place, Arc::clone(unpacked));
+                }
+            }
+        }
         if let Some(picture) = self.here.get_mut(&job.image)
             && picture.nth == job.nth
         {
@@ -325,6 +385,7 @@ impl Pictures {
                 Err(why) => State::Refused(why),
             };
         }
+        self.settle();
     }
 
     /// What to paint where on a `screen` of so many rows and columns, the
@@ -335,7 +396,7 @@ impl Pictures {
         let mut shown: Vec<_> = places
             .filter_map(|((image, _), place)| {
                 let shown = match &self.here.get(image)?.state {
-                    State::Packed => return None,
+                    State::Packed => Shown::Picture(Arc::clone(self.seen.get(place)?)),
                     State::Unpacked(picture) => Shown::Picture(Arc::clone(picture)),
                     State::Refused(why) => Shown::Refused(*why),
                 };
@@ -358,16 +419,6 @@ impl Place {
 
 fn places_of(image: u32) -> std::ops::RangeInclusive<(u32, u32)> {
     (image, 0)..=(image, u32::MAX)
-}
-
-impl Picture {
-    /// Of `MOST_UNPACKED`.
-    fn takes(&self) -> usize {
-        match (&self.state, &self.sent) {
-            (State::Unpacked(_), Some(sent)) => sent.unpacked() + SPARE,
-            _ => 0,
-        }
-    }
 }
 
 impl Coming {
@@ -541,13 +592,14 @@ impl Job {
 mod tests {
     use super::{
         BASE64, Format, LONGEST_EDGE, MOST_OF_ONE, MOST_PICTURES, MOST_PLACES, MOST_SENT,
-        MOST_UNPACKED, Picture, Pictures, Place, Refused, SPARE, Sent, Shown, State,
+        MOST_UNPACKED, Pictures, Place, Refused, SPARE, Sent, Shown, State,
     };
     use base64::Engine;
     use flate2::Compression;
     use flate2::write::ZlibEncoder;
     use gpui_kit::RenderImage;
     use image::{Frame, ImageDecoder, ImageFormat, Rgba, RgbaImage};
+    use std::collections::HashSet;
     use std::io::{Cursor, Write};
     use std::sync::Arc;
 
@@ -576,11 +628,13 @@ mod tests {
     }
 
     fn unpack(pictures: &mut Pictures) -> usize {
-        let jobs = pictures.jobs();
-        for job in &jobs {
-            pictures.done(job, job.run());
+        pictures.settle();
+        let mut count = 0;
+        while let Some(job) = pictures.next_job() {
+            pictures.done(&job, job.run());
+            count += 1;
         }
-        jobs.len()
+        count
     }
 
     /// The first pixel of what is shown, blue first, or why there is none.
@@ -700,7 +754,7 @@ mod tests {
             let mut pictures = Pictures::default();
             send(&mut pictures, &keys, &data);
             put(&mut pictures, 1);
-            assert_eq!(pictures.jobs().len(), 0, "{keys}: unpacked");
+            assert!(pictures.next_job().is_none(), "{keys}: unpacked");
             assert_eq!(shown(&pictures), [Err(Refused::TooLarge)], "{keys}");
         }
     }
@@ -750,7 +804,7 @@ mod tests {
             send(&mut pictures, &format!("i={id},f=100"), &png(1, 1));
             put(&mut pictures, id);
         }
-        assert!(pictures.jobs().len() <= MOST_UNPACKED / SPARE);
+        assert!(unpack(&mut pictures) <= MOST_UNPACKED / SPARE);
     }
 
     #[test]
@@ -817,7 +871,7 @@ mod tests {
             .collect();
         assert_eq!(gone, [2, 3, 4, 5]);
         put(&mut pictures, 2);
-        assert_eq!(pictures.jobs().len(), 1);
+        assert!(pictures.next_job().is_some());
         let refused = |(_, shown): &(Place, Shown)| matches!(shown, Shown::Refused(_));
         assert!(pictures.shown(SCREEN).iter().any(refused), "it is said");
     }
@@ -865,22 +919,22 @@ mod tests {
         let mut pictures = Pictures::default();
         // 60 MiB each, if they were unpacked.
         let unpack = |pictures: &mut Pictures| {
-            let jobs = pictures.jobs();
-            for job in &jobs {
+            let mut count = 0;
+            while let Some(job) = pictures.next_job() {
                 let small = vec![Frame::new(RgbaImage::new(1, 1))];
-                pictures.done(job, Ok(Arc::new(RenderImage::new(small))));
+                pictures.done(&job, Ok(Arc::new(RenderImage::new(small))));
+                count += 1;
             }
-            jobs.len()
+            count
         };
         for id in 1..=4 {
             send(&mut pictures, &format!("i={id},f=32,s=4096,v=3840"), &[0]);
         }
-        let held = |pictures: &Pictures| pictures.here.values().map(Picture::takes).sum::<usize>();
         for id in 1..=4 {
             pictures.cleared();
             put(&mut pictures, id);
             assert_eq!(unpack(&mut pictures), 1);
-            assert!(held(&pictures) <= MOST_UNPACKED);
+            assert!(pictures.unpacked() <= MOST_UNPACKED);
         }
         assert!(matches!(pictures.here[&1].state, State::Packed));
         // All at once do not fit, which is said of the one.
@@ -888,7 +942,7 @@ mod tests {
             put(&mut pictures, id);
         }
         unpack(&mut pictures);
-        assert!(held(&pictures) <= MOST_UNPACKED);
+        assert!(pictures.unpacked() <= MOST_UNPACKED);
         let full = Err(Refused::NoRoom);
         let refused = |pictures: &Pictures| shown(pictures).iter().filter(|s| **s == full).count();
         assert_eq!(refused(&pictures), 1);
@@ -949,19 +1003,106 @@ mod tests {
         assert!(pictures.coming.is_none());
     }
 
-    /// Done with an old one after a new one of its number came.
+    fn pixel(pictures: &mut Pictures, id: u32, value: u8) {
+        send(pictures, &format!("i={id},f=24,s=1,v=1"), &[value; 3]);
+    }
+
+    /// One that goes through many pictures is not waited for with each.
     #[test]
-    fn a_picture_replaced_while_it_was_unpacked_is_not_shown() {
+    fn only_what_is_to_be_seen_now_is_unpacked() {
         let mut pictures = Pictures::default();
-        send(&mut pictures, "i=1,f=24,s=1,v=1", &[1; 3]);
+        for id in 1..=6 {
+            pixel(&mut pictures, id, 7);
+        }
+        for turn in 0..100 {
+            pictures.command(b"a=d", (0, 0));
+            put(&mut pictures, turn % 6 + 1);
+            pictures.settle();
+        }
+        assert_eq!(unpack(&mut pictures), 1);
+    }
+
+    /// Else there would be a gap with each one of a film.
+    #[test]
+    fn a_picture_stays_until_the_next_in_its_place_is_unpacked() {
+        let mut pictures = Pictures::default();
+        pixel(&mut pictures, 1, 1);
         put(&mut pictures, 1);
-        let jobs = pictures.jobs();
-        send(&mut pictures, "i=1,f=24,s=1,v=1", &[2; 3]);
+        unpack(&mut pictures);
+        pixel(&mut pictures, 1, 2);
+        pixel(&mut pictures, 2, 3);
         put(&mut pictures, 1);
-        pictures.done(&jobs[0], jobs[0].run());
-        assert!(pictures.shown(SCREEN).is_empty());
+        pictures.command(b"a=p,i=2,p=1,c=4,r=2", (9, 5));
+        pictures.settle();
+        // Not in other cells, and not once there is nothing to be seen.
+        assert_eq!(shown(&pictures), [Ok([1, 1, 1, 255])]);
+        pictures.command(b"a=d", (0, 0));
+        pictures.settle();
+        put(&mut pictures, 1);
+        assert_eq!(shown(&pictures), []);
         unpack(&mut pictures);
         assert_eq!(shown(&pictures), [Ok([2, 2, 2, 255])]);
+    }
+
+    /// With each one replaced before it is unpacked, none was ever seen.
+    #[test]
+    fn of_pictures_that_come_too_fast_the_newest_unpacked_is_shown() {
+        let mut pictures = Pictures::default();
+        pixel(&mut pictures, 1, 1);
+        put(&mut pictures, 1);
+        for next in 2..5 {
+            let job = pictures.next_job().unwrap();
+            pixel(&mut pictures, 1, next);
+            put(&mut pictures, 1);
+            pictures.settle();
+            pictures.done(&job, job.run());
+            let old = next - 1;
+            assert_eq!(shown(&pictures), [Ok([old, old, old, 255])]);
+        }
+        // Another session may be on the screen after it was cleared.
+        let job = pictures.next_job().unwrap();
+        pictures.cleared();
+        pixel(&mut pictures, 1, 9);
+        put(&mut pictures, 1);
+        pictures.settle();
+        pictures.done(&job, job.run());
+        assert_eq!(shown(&pictures), []);
+        unpack(&mut pictures);
+        assert_eq!(shown(&pictures), [Ok([9, 9, 9, 255])]);
+    }
+
+    /// What is only seen still takes its room, and gives it first.
+    #[test]
+    fn what_stays_to_be_seen_counts_too() {
+        let mut pictures = Pictures::default();
+        // Three of 60 MiB fit, side by side.
+        let send_all = |pictures: &mut Pictures, value: u8| {
+            pictures.command(b"a=d,d=A", (0, 0));
+            for id in 1..=3_u16 {
+                let keys = format!("i={id},f=32,s=4096,v=3840");
+                send(pictures, &keys, &[value]);
+                let place = format!("a=p,i={id},p=1,c=4,r=2");
+                pictures.command(place.as_bytes(), (0, id * 10));
+            }
+            pictures.settle();
+        };
+        let unpack_one = |pictures: &mut Pictures| {
+            let job = pictures.next_job().expect("there is room");
+            let seen = pictures.seen.values().map(|picture| picture.id);
+            let seen: HashSet<_> = seen.collect();
+            assert!((seen.len() + 1) * job.sent.unpacked() <= MOST_UNPACKED);
+            let zeros = vec![Frame::new(RgbaImage::new(4096, 3840))];
+            pictures.done(&job, Ok(Arc::new(RenderImage::new(zeros))));
+        };
+        for value in 0..2 {
+            send_all(&mut pictures, value);
+            for _ in 1..=3 {
+                unpack_one(&mut pictures);
+            }
+            assert!(pictures.next_job().is_none());
+            assert!(shown(&pictures).iter().all(Result::is_ok));
+            assert_eq!(pictures.shown(SCREEN).len(), 3);
+        }
     }
 
     /// Numbers that look random and are the same in every run.
