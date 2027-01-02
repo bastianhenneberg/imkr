@@ -175,19 +175,10 @@ pub fn input_box(screen: &crate::term::Parser) -> Option<String> {
     input_box_in(&screen_rows(screen, true)).map(|(_, _, written)| written)
 }
 
-/// What stands in Claude Code's own input line, `None` where `screen` does not
-/// end with one, but for the rows under it. Stricter than `input_box`, which
-/// finds one that the agent only drew in its answer, or an MCP server in its
-/// question: a dialog has a rule of its own below the first, and indents the
-/// second.
+/// What stands in Claude Code's own input line, `None` where `screen` shows
+/// none, or a dialog below it (`own_box_in`).
 pub fn own_input_line(screen: &crate::term::Parser) -> Option<String> {
-    let rows = screen_rows(screen, true);
-    let (top, bottom, written) = input_box_in(&rows)?;
-    // The second of each pair is the frame of older versions.
-    let framed = rows[top].starts_with(['─', '╭'])
-        && (rows[top + 1].starts_with(INPUT_PROMPTS) || rows[top + 1].starts_with(INPUT_FRAME))
-        && rows[bottom].starts_with(['─', '╰']);
-    (framed && !rows[bottom + 1..].iter().any(|row| is_rule(row))).then_some(written)
+    own_box_in(&screen_rows(screen, true)).map(|(_, _, written)| written)
 }
 
 /// Each row of `screen` as its program has written it, also while the user
@@ -221,26 +212,65 @@ fn is_rule(row: &str) -> bool {
             .all(|c| matches!(c, '─' | '╭' | '╮' | '╰' | '╯'))
 }
 
-/// The bottom-most framed input line in `text` (`input_box`): the row of
-/// its upper rule and what stands in it.
+/// Whether `row` can be the upper end of Claude Code's input line in a session
+/// with a name (`--name`, `/rename`): that stands in it at the right, with one
+/// line behind it in 2.1.358 and two in 2.1.233. A long name leaves nothing of
+/// the rule before it, and 2.1.233 breaks it: this is then its last row.
+fn is_named_rule(row: &str) -> bool {
+    let row = row.trim_end();
+    let name = row.trim_end_matches('─');
+    name.len() < row.len() && name.ends_with(' ') && !name.trim().is_empty()
+}
+
+/// The framed input line in `text` (`input_box`): the rows of its ends and what
+/// stands in it. Claude Code's own (`own_box_in`) before any other, for a status
+/// line of the user's can look like one; else the bottom-most.
 fn input_box_in(text: &[String]) -> Option<(usize, usize, String)> {
-    let rules: Vec<usize> = (0..text.len()).filter(|&i| is_rule(&text[i])).collect();
-    let unframed = |row: &str| -> String {
+    own_box_in(text).or_else(|| {
+        let rules: Vec<usize> = (0..text.len()).filter(|&i| is_rule(&text[i])).collect();
+        let mut pairs = rules.windows(2).rev();
+        pairs.find_map(|pair| Some((pair[0], pair[1], written_between(text, pair[0], pair[1])?)))
+    })
+}
+
+/// Claude Code's own input line in `text`, as `input_box_in`. Its ends begin in
+/// the first column, and the lower one is the last that does. What the agent or
+/// an MCP server draws is indented, as is the status line of the user's that
+/// stands below, and a dialog has such an end of its own.
+fn own_box_in(text: &[String]) -> Option<(usize, usize, String)> {
+    // The second of each pair is the frame of older versions.
+    let upper = |row: &String| row.starts_with(['─', '╭']) && is_rule(row);
+    let lower = |row: &String| row.starts_with(['─', '╰']) && is_rule(row);
+    let prompts = |row: &str| row.starts_with(INPUT_PROMPTS) || row.starts_with(INPUT_FRAME);
+    let last = text.iter().rposition(lower)?;
+    // 2.1.233 breaks it too, when it broke the name.
+    let bottom = last
+        - text[..last]
+            .iter()
+            .rev()
+            .take_while(|row| lower(row))
+            .count();
+    let top = (0..bottom)
+        .rev()
+        .find(|&i| upper(&text[i]) || (is_named_rule(&text[i]) && prompts(&text[i + 1])))?;
+    let written = prompts(&text[top + 1]).then(|| written_between(text, top, bottom))?;
+    Some((top, bottom, written?))
+}
+
+/// What stands in the input line between the rows `top` and `bottom`, `None`
+/// where none begins there.
+fn written_between(text: &[String], top: usize, bottom: usize) -> Option<String> {
+    let unframed = |row: &String| -> String {
         row.trim()
             .trim_start_matches(INPUT_FRAME)
             .trim_end_matches(INPUT_FRAME)
             .trim()
             .to_owned()
     };
-    rules.windows(2).rev().find_map(|pair| {
-        let (top, bottom) = (pair[0], pair[1]);
-        let inside: Vec<String> = text[top + 1..bottom].iter().map(|r| unframed(r)).collect();
-        let first = inside.first()?;
-        let written = first.strip_prefix(INPUT_PROMPTS)?;
-        let mut lines = vec![written.trim().to_owned()];
-        lines.extend(inside[1..].iter().cloned());
-        Some((top, bottom, lines.join("\n").trim().to_owned()))
-    })
+    let inside: Vec<String> = text[top + 1..bottom].iter().map(unframed).collect();
+    let mut lines = vec![inside.first()?.strip_prefix(INPUT_PROMPTS)?.trim()];
+    lines.extend(inside[1..].iter().map(String::as_str));
+    Some(lines.join("\n").trim().to_owned())
 }
 
 /// How many questions of a turn are kept: more than ever wait at once.

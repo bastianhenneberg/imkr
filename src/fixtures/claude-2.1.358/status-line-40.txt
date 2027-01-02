@@ -1,0 +1,20 @@
+  leave-test] MAIL-status-line
+
+● ok
+
+✻ Brewed for 0s · done 1:04 AM
+
+❯ /model
+  ⎿  Kept model as Opus 5.6 (default)
+
+❯ RUN touch made-status-line
+
+● Bash(touch made-status-line)
+  ⎿  Interrupted · What should Claude d…
+
+────────────────────────────────────────
+❯
+────────────────────────────────────────
+  ────────────────────────
+  main · opus
+  ⏸ manual mode on

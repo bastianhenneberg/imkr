@@ -299,8 +299,9 @@ class Client:
         return self.screen()
 
 
-def begin(names, client, columns=130):
-    """Starts a Claude Code for each of `names`, and `client`."""
+def begin(names, client, columns=130, options={}, settings={}):
+    """Starts a Claude Code for each of `names`, and `client`. By name: more words on
+    its command line, and the settings of its project."""
     AGENTS[:] = names
     projects = {f'{ROOT}/work/{name}': {'hasTrustDialogAccepted': True, 'hasCompletedProjectOnboarding': True}
                 for name in AGENTS}
@@ -311,8 +312,10 @@ def begin(names, client, columns=130):
     # The client shows a pane without an agent: what it types there is nobody's.
     imkr('new', '--start', '--window', '0', '--dir', str(ROOT), '--', 'cat')
     for i, name in enumerate(AGENTS):
-        (ROOT / 'work' / name).mkdir()
-        imkr('new', '--window', str(i + 2), '--dir', f'{ROOT}/work/{name}', '--', 'claude', '--permission-mode', 'default')
+        (ROOT / 'work' / name / '.claude').mkdir(parents=True)
+        (ROOT / 'work' / name / '.claude/settings.json').write_text(json.dumps(settings.get(name, {})))
+        imkr('new', '--window', str(i + 2), '--dir', f'{ROOT}/work/{name}', '--', 'claude', '--permission-mode', 'default',
+             *options.get(name, []))
     for name in AGENTS:
         check(until(lambda: '❯' in Agent(name).screen(), 30), f'{name}: Claude Code is up', Agent(name).screen())
     time.sleep(1.5)

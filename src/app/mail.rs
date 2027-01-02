@@ -1118,7 +1118,7 @@ impl App {
 
     /// Why a message for pane `id` cannot be typed in right now, if it
     /// cannot, see `mail_hold`.
-    fn mail_waits_for(&self, id: PaneId) -> Option<&'static str> {
+    pub(super) fn mail_waits_for(&self, id: PaneId) -> Option<&'static str> {
         let pane = self.panes.get(&id)?;
         let program = pane.program();
         // An agent whose hook fetches its mail gets it at the end of its

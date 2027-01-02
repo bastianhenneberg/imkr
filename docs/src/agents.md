@@ -200,7 +200,8 @@ whose Enter was swallowed, say. A line written by hand, or one imkr cannot show 
 `send` says what stands there: it may be a person's work, which was never stored anywhere.
 Whoever typed it deletes it in the pane.
 
-imkr can see the input line of Claude Code and Codex, and of a shell that marks the end of
+imkr can see the input line of Claude Code, also with a session's name in it or a status line of
+yours under it, of Codex, and of a shell that marks the end of
 its prompt (OSC 133 `B`, which imkr's own shell integration sends since 0.21.140). Where it
 cannot — pi, vim, a shell without such marks — `send` refuses as well: it cannot know what
 stands there, and in a shell its Enter would run it. `--append` types anyway.

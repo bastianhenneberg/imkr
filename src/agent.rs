@@ -417,7 +417,6 @@ const LEAVES: &[&str] = &["esc to cancel", "esc to close", "esc to go back"];
 /// marked still.
 fn claude_picks(screen: &crate::term::Parser) -> bool {
     let rows: Vec<String> = screen.live_rows().map(|(row, _)| row).collect();
-    let last = rows.iter().rposition(|row| parts(row));
     let under = under_the_last_line(&rows);
     // Codex's input line, or an option of its own dialogs.
     if under.iter().any(|row| row.starts_with('›')) {
@@ -425,12 +424,10 @@ fn claude_picks(screen: &crate::term::Parser) -> bool {
     }
     let marked =
         |row: &String| row.trim_matches([' ', '│']).starts_with('❯') || row.contains("  ❯ ");
-    let closes_the_input_line = last.is_some_and(|bottom| {
-        let top = rows[..bottom].iter().rposition(|row| parts(row));
-        top.is_some_and(|top| rows[top + 1].starts_with('❯'))
-    });
+    // With that in sight, the mark is one in the user's status line.
+    let has_its_input_line = crate::pane::own_input_line(screen).is_some();
     under.iter().any(|row| tells_how_to_leave(row))
-        || (!closes_the_input_line && under.iter().any(marked))
+        || (!has_its_input_line && under.iter().any(marked))
 }
 
 /// Whether `row` is a line that parts what Claude Code draws.
@@ -998,6 +995,9 @@ pub(crate) mod tests {
         // What is being typed is no dialog, whatever it says.
         let typed = format!("{line}\n❯ 1. Yes · esc to cancel\n{line}\n  ❯ main · ? for shortcuts");
         assert!(!in_dialog(None, &screen(40, 120, &typed)));
+        // Nor is the status line, in a session with a name.
+        let typed = format!("{line} fix-auth ─\n❯ \n{line}\n  ❯ main");
+        assert!(!in_dialog(None, &screen(40, 81, &typed)));
     }
 
     /// Claude Code 2.1.358 does not wait for the user to stop typing, as 2.1.233

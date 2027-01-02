@@ -1,0 +1,22 @@
+ ▐▛███▜▌   Claude Code v2.1.233
+▝▜█████▛▘  Opus 5 (1M context) · API Usage Billing
+  ▘▘ ▝▝    /var/tmp/imkr-lv-7s7rkw6_/work/named-status
+
+
+❯ /model
+  ⎿  Kept model as Opus 5 (1M context) (default)
+
+❯ RUN touch made-named-status
+
+● Bash(touch made-named-status)
+  ⎿  Interrupted · What should Claude do instead?
+
+✻ Baked for 13s
+
+─────────────────────────────────────────────────────────────────────────────────────────────────── api-150 ──
+❯
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ────────────────                                                                          ● high · /effort
+  ❯ main
+  ────────────────
+  ⏸ manual mode on · ← for agents

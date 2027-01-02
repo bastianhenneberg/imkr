@@ -777,6 +777,65 @@ pub(super) mod tests {
         assert_eq!(listed(&mut app), "blocked");
     }
 
+    /// The input line of Claude Code with the session's name in its upper end, and
+    /// with a status line of the user's under it that draws lines too.
+    #[test]
+    fn a_name_and_a_status_line_do_not_hide_the_input_line() {
+        macro_rules! real {
+            ($name:literal) => {
+                [
+                    (
+                        40,
+                        include_str!(concat!("../fixtures/claude-", $name, "-40.txt")),
+                    ),
+                    (
+                        110,
+                        include_str!(concat!("../fixtures/claude-", $name, "-110.txt")),
+                    ),
+                ]
+            };
+        }
+        let ended = [
+            real!("2.1.358/named"),
+            real!("2.1.358/named-long"),
+            real!("2.1.358/renamed"),
+            real!("2.1.358/status-line"),
+            real!("2.1.358/status-prompt"),
+            real!("2.1.358/named-status"),
+            real!("2.1.233/named-long"),
+            real!("2.1.233/named-status"),
+        ];
+        for (cols, screen) in ended.into_iter().flatten() {
+            let mut app = blocked_at("claude", cols, screen);
+            assert_eq!(listed_after(&mut app, 60_000), "idle", "{screen}");
+            app.panes.get_mut(&7).unwrap().takes_mail = false;
+            assert_eq!(app.mail_waits_for(7), None, "{screen}");
+            // What stands in it is read there, and not in the status line.
+            let like_a_name = format!("{} ─", "x".repeat(usize::from(cols) - 4));
+            let begun = screen.replace("\n❯\n", &format!("\n❯ begun\n  {like_a_name}\n  on\n"));
+            assert_ne!(begun, screen);
+            show(&app.panes[&7], &begun);
+            let line = app.panes[&7].input_line();
+            let typed = format!("begun\n{like_a_name}\non");
+            assert_eq!(line, Some(typed), "{begun}");
+            let mut app = blocked_at("claude", cols, &begun);
+            assert_eq!(listed_after(&mut app, 60_000), "blocked", "{begun}");
+        }
+        // The name stands under a dialog, and is no end of an input line there.
+        let cut = include_str!("../fixtures/claude-2.1.357/mcp-30x8.txt").trim_end();
+        let named = format!("{} fix-auth ─", "─".repeat(19));
+        let line = "─".repeat(30);
+        for (cols, screen) in real!("2.1.358/named-asks").into_iter().chain([
+            (30, &*format!("{cut}\n{named}")),
+            (30, &format!("{named}\n❯ \n{line}\n{cut}\n{named}")),
+        ]) {
+            let mut app = blocked_at("claude", cols, screen);
+            assert_eq!(listed_after(&mut app, 60_000), "blocked", "{screen}");
+            hook(&mut app, "claude", AgentState::Idle);
+            assert!(app.mail_waits_for(7).is_some(), "{screen}");
+        }
+    }
+
     /// Two helper agents ask, and the agent itself stops or goes on meanwhile.
     #[test]
     fn a_question_on_the_screen_is_open_whatever_the_hooks_said_after_it() {

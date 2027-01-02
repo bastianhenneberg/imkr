@@ -420,12 +420,36 @@ def real_ones():
         agent.type('\x1b')
         check(until(lambda: 'MAIL-menu' in agent.screen(), MAIL_WITHIN), 'real menu: then the message arrives', agent.screen())
 
+    def dressed(agent):
+        """A name in the upper end of its input line, or lines drawn under it."""
+        if agent.name == 'renamed':
+            agent.ask('/rename my-task')
+            check(until(lambda: ' my-task ─' in agent.screen()), 'real renamed: its name is there', agent.screen())
+        mail(agent, f'{agent.name}-rests')
+        check(until(lambda: f'MAIL-{agent.name}-rests' in agent.screen(), MAIL_WITHIN),
+              f'real {agent.name}: a message arrives at rest', agent.screen())
+        time.sleep(2)
+        sent = subprocess.run([real.BINARY, '-s', 'one', 'send', '--pane', str(agent.pane), 'hello'], env=real.ENV, text=True,
+                              capture_output=True)
+        check(sent.returncode == 0, f'real {agent.name}: imkr send sees the input line', sent.stderr)
+        time.sleep(3)
+        agent.ask(f'RUN touch made-{agent.name}')
+        check(until(agent.asks, 20) and until(lambda: state(agent) == 'blocked', 3), f'real {agent.name}: it asks', agent.screen())
+        mail(agent, agent.name)
+        time.sleep(4)
+        check(state(agent) == 'blocked' and agent.asks(), f'real {agent.name}: and is blocked as long as it does', agent.screen())
+        agent.type('\x1b')
+        over(agent, agent.name)
+
+    drawn = "printf '────────────────\\n❯ main\\n────────────────\\n'"
+    status = {'statusLine': {'type': 'command', 'command': drawn}}
     client = real.Client()
     try:
-        real.begin(['esc', 'question', 'late', 'helpers', 'menu'], client, columns=150)
+        real.begin(['esc', 'question', 'late', 'helpers', 'menu', 'named', 'renamed', 'status'], client, columns=150,
+                   options={'named': ['--name', 'fix-auth']}, settings={'named': status, 'status': status})
         esc(real.Agent('esc'))
         side_by_side([(question, real.Agent('question')), (late, real.Agent('late')), (helpers, real.Agent('helpers')),
-                      (menu, real.Agent('menu'))])
+                      (menu, real.Agent('menu'))] + [(dressed, real.Agent(name)) for name in ('named', 'renamed', 'status')])
         check(not (real.ROOT / 'notify.log').exists(), 'no desktop notification')
     finally:
         real.end()
