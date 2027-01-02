@@ -3,6 +3,7 @@
 
 mod boxes;
 mod clipboard;
+mod compose;
 #[cfg(test)]
 mod e2e;
 mod find;
@@ -11,9 +12,12 @@ mod fonts;
 mod keys;
 mod mouse;
 mod palette;
+mod pictures;
 mod runs;
 mod screen;
 mod settings;
+#[cfg(test)]
+mod testdir;
 mod times;
 mod view;
 
@@ -28,6 +32,8 @@ use gpui_kit::{App, AppContext, TextRenderingMode, TitlebarOptions, WindowOption
 use imkr::embed::{Ended, Remote, Wanted};
 
 use screen::{Room, Screen};
+#[cfg(test)]
+use testdir::testdir;
 use view::{Message, Start, View};
 
 const USAGE: &str = "\
@@ -41,8 +47,8 @@ Shows an imkr session in a window of its own.
   --version    print the version
   --help       print this
 
-Settings: desktop.toml beside imkr's config.toml, with `font = \"NAME\"` and
-`font_size = 12`.";
+Settings: desktop.toml beside imkr's config.toml, with `font = \"NAME\"`,
+`font_size = 12` and, for a Mac, `option_as_alt = true`.";
 
 /// Before the window has its size.
 const FIRST_ROOM: Room = Room {
@@ -227,16 +233,6 @@ fn main() -> ExitCode {
     let start = client(wanted(options, test_world));
     gpui_kit::application().run(move |cx| open(start, cx));
     ExitCode::SUCCESS
-}
-
-/// An empty folder for the test `name`.
-#[cfg(test)]
-fn testdir(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir()
-        .join(format!("imkr-desktop-{}", std::process::id()))
-        .join(name);
-    std::fs::create_dir_all(&dir).expect("a folder for the test");
-    dir
 }
 
 #[cfg(test)]

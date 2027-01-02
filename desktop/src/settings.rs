@@ -16,6 +16,8 @@ pub struct Settings {
     /// `None`: the desktop's monospace font.
     pub font: Option<String>,
     pub font_size: f32,
+    /// On a Mac: Option is an Alt that is held, and writes nothing itself.
+    pub option_as_alt: bool,
 }
 
 impl Default for Settings {
@@ -23,6 +25,7 @@ impl Default for Settings {
         Self {
             font: None,
             font_size: FONT_SIZE,
+            option_as_alt: false,
         }
     }
 }
@@ -34,6 +37,10 @@ pub fn path() -> Option<PathBuf> {
             .with_file_name("desktop.toml"),
     )
 }
+
+/// Whether the system tells fonts apart by capital letters. macOS finds
+/// `menlo` too.
+const CAPITALS_COUNT: bool = cfg!(not(target_os = "macos"));
 
 /// The settings in the file at `path`, and what in it could not be used.
 /// None at all is no problem, and a problem with one leaves the others. A
@@ -57,20 +64,32 @@ fn parse(text: &str, knows: impl Fn(&str) -> bool) -> (Settings, Vec<String>) {
         match key.as_str() {
             "font" => match value.as_str().map(str::trim) {
                 Some(name) if knows(name) => settings.font = Some(name.to_owned()),
-                Some(name) if !name.is_empty() => problems.push(format!(
-                    "font: no font here is called \"{name}\", so the system's is used. Capital \
-                     letters count."
-                )),
+                Some(name) if !name.is_empty() => problems.push(unknown(name, CAPITALS_COUNT)),
                 _ => problems.push("font: the name of a font, in quotes".to_owned()),
             },
             "font_size" => match number(value) {
                 Some(size) if (SMALLEST..=LARGEST).contains(&size) => settings.font_size = size,
                 _ => problems.push(format!("font_size: a number from {SMALLEST} to {LARGEST}")),
             },
+            // No problem elsewhere: one file may serve several machines.
+            "option_as_alt" => match value.as_bool() {
+                Some(held) => settings.option_as_alt = held,
+                None => problems.push("option_as_alt: true or false".to_owned()),
+            },
             other => problems.push(format!("{other}: there is no such setting")),
         }
     }
     (settings, problems)
+}
+
+/// That there is no font `name`, and what may be wrong with the name.
+fn unknown(name: &str, capitals_count: bool) -> String {
+    let hint = if capitals_count {
+        " Capital letters count."
+    } else {
+        ""
+    };
+    format!("font: no font here is called \"{name}\", so the system's is used.{hint}")
 }
 
 fn number(value: &toml::Value) -> Option<f32> {
@@ -127,7 +146,7 @@ fn monospace_of(fc_match: &mut Command) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Settings, family, load, monospace_of};
+    use super::{Settings, family, load, monospace_of, unknown};
     use std::path::Path;
     use std::process::Command;
     use std::time::{Duration, Instant};
@@ -173,11 +192,28 @@ mod tests {
         assert!(problems[0].contains("\"Viktor Mono\""), "{problems:?}");
     }
 
+    /// On a Mac they do not, and whoever tried again with others found
+    /// nothing either.
+    #[test]
+    fn capital_letters_are_named_only_where_they_count() {
+        let (_, problems) = parse("font = \"victor mono\"");
+        let named = problems[0].contains("Capital");
+        assert_eq!(named, !cfg!(target_os = "macos"), "{problems:?}");
+        assert!(unknown("x", true).ends_with("is used. Capital letters count."));
+        assert!(unknown("x", false).ends_with("is used."));
+    }
+
     #[test]
     fn a_setting_that_cannot_be_used_leaves_the_others() {
         let (settings, problems) = parse("font = \"Victor Mono\"\nfont_size = 14\n");
         assert_eq!(settings.font.as_deref(), Some("Victor Mono"));
         assert_eq!((settings.font_size, problems.len()), (14., 0));
+
+        let (settings, problems) = parse("option_as_alt = true\nfont_size = 14");
+        assert!(
+            settings.option_as_alt && problems.is_empty(),
+            "{problems:?}"
+        );
 
         let (settings, problems) = parse("font = 3\nfont_size = 11.5\ncolour = \"red\"");
         assert_eq!((settings.font, settings.font_size), (None, 11.5));
@@ -188,7 +224,13 @@ mod tests {
 
     #[test]
     fn a_broken_file_is_named_and_the_defaults_apply() {
-        for broken in ["font = ", "font_size = 0", "font_size = nan", "font = \"\""] {
+        for broken in [
+            "font = ",
+            "font_size = 0",
+            "font_size = nan",
+            "font = \"\"",
+            "option_as_alt = 1",
+        ] {
             let (settings, problems) = parse(broken);
             assert_eq!(settings, Settings::default(), "{broken}");
             assert_eq!(problems.len(), 1, "{broken}: {problems:?}");

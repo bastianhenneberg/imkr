@@ -280,6 +280,7 @@ impl App {
             inbox_answer: String::new(),
             inbox_keys: true,
             inbox_leave: std::cell::RefCell::default(),
+            hidden_cursor: std::cell::Cell::default(),
             review: None,
             notepad: None,
             context: None,
@@ -1404,7 +1405,12 @@ impl App {
             self.image_notes = client.images.notes(at);
         }
         self.take_leave_of(client);
-        let drawn = client.terminal.draw(|frame| self.draw(frame)).map(drop);
+        self.hidden_cursor.take();
+        let mut drawn = client.terminal.draw(|frame| self.draw(frame)).map(drop);
+        // Hidden before it moves, or it would be seen on the way.
+        if let Some(at) = self.hidden_cursor.take() {
+            drawn = drawn.and_then(|()| client.terminal.set_cursor_position(at));
+        }
         client.leave = self.inbox_leave.take().filter(|_| self.inbox_in_view());
         drawn?;
         client.mark_leave()?;

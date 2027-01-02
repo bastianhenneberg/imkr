@@ -12,6 +12,14 @@ pub struct ScreenView<'a> {
     selection: Option<((i64, u16), (i64, u16))>,
 }
 
+/// A program's cursor, in the client's terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cursor {
+    pub at: Position,
+    /// The program does not want it seen.
+    pub hidden: bool,
+}
+
 impl<'a> ScreenView<'a> {
     pub fn new(screen: &'a crate::term::Parser) -> Self {
         Self {
@@ -33,14 +41,13 @@ impl<'a> ScreenView<'a> {
         start <= pos && pos <= end
     }
 
-    /// Where the terminal cursor should be shown for a view drawn at `area`,
-    /// or `None` if the program has hidden it.
-    pub fn cursor(&self, area: Rect) -> Option<Position> {
-        if self.screen.hide_cursor() {
-            return None;
-        }
+    /// The program's cursor for a view drawn at `area`, unless it is outside.
+    pub fn cursor(&self, area: Rect) -> Option<Cursor> {
         let (row, col) = self.screen.cursor_position();
-        (row < area.height && col < area.width).then(|| Position::new(area.x + col, area.y + row))
+        (row < area.height && col < area.width).then(|| Cursor {
+            at: Position::new(area.x + col, area.y + row),
+            hidden: self.screen.hide_cursor(),
+        })
     }
 }
 
@@ -186,16 +193,16 @@ mod tests {
         let mut parser = crate::term::Parser::new(5, 10, 0);
         parser.process(b"ab\r\ncd");
         let view = ScreenView::new(parser.screen());
-        assert_eq!(
-            view.cursor(Rect::new(2, 3, 10, 5)),
-            Some(Position::new(4, 4))
-        );
+        let cursor = |x, y, hidden| {
+            let at = Position::new(x, y);
+            Some(Cursor { at, hidden })
+        };
+        assert_eq!(view.cursor(Rect::new(2, 3, 10, 5)), cursor(4, 4, false));
+        assert_eq!(view.cursor(Rect::new(2, 3, 10, 1)), None, "outside");
 
         parser.process(b"\x1b[?25l");
-        assert_eq!(
-            ScreenView::new(parser.screen()).cursor(Rect::new(0, 0, 10, 5)),
-            None
-        );
+        let view = ScreenView::new(parser.screen());
+        assert_eq!(view.cursor(Rect::new(0, 0, 10, 5)), cursor(2, 1, true));
     }
 }
 

@@ -152,6 +152,12 @@ pub mod embed {
         pub use crate::clipboard::{Osc52Scanner, copied};
     }
 
+    /// Pictures among what was written: `Scanner` finds the commands of
+    /// kitty's graphics protocol. Show only what `Command::sends_data`.
+    pub mod graphics {
+        pub use crate::graphics::{Chunk, Command, Scanner};
+    }
+
     /// Text from elsewhere made safe to show: an error, a title.
     pub mod plain {
         pub use crate::plain::line;

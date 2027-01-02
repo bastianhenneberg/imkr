@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Where a program hides its cursor, as Claude Code does, the terminal is told its place all the same. An
+  input method shows what is being typed there, for Japanese or Chinese, and not where imkr drew last
+  (#12303). The cursor stays hidden.
 - Connecting to another machine, for a session or a hosted window, ends after a minute if the machine
   takes the connection but never answers; ssh waited for good (#2112). Time for a password or an
   unknown host key does not count, and a `ConnectTimeout` of your own in `~/.ssh/config` holds instead.

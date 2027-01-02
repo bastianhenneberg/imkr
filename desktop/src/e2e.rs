@@ -12,11 +12,12 @@ use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::unbounded;
 use gpui_kit::{
-    ClipboardItem, KeyDownEvent, Keystroke, Modifiers, MouseButton, Pixels, Point, TestAppContext,
+    ClipboardItem, Keystroke, Modifiers, MouseButton, Pixels, Point, TestAppContext,
     VisualTestContext, WindowHandle, point, px, size,
 };
 use imkr::embed::{Surface, Wanted};
 
+use crate::pictures::Shown;
 use crate::screen::Screen;
 use crate::settings::Settings;
 use crate::view::View;
@@ -179,15 +180,14 @@ impl User {
     }
 
     fn press(&mut self, key: &str, text: Option<&str>, modifiers: Modifiers) {
-        self.cx.simulate_event(KeyDownEvent {
-            keystroke: Keystroke {
-                modifiers,
-                key: key.into(),
-                key_char: text.map(Into::into),
-            },
-            is_held: false,
-            prefer_character_input: false,
-        });
+        let keystroke = Keystroke {
+            modifiers,
+            key: key.into(),
+            key_char: text.map(Into::into),
+        };
+        self.cx
+            .update(|window, cx| window.dispatch_keystroke(keystroke, cx));
+        self.cx.run_until_parked();
     }
 
     /// Types `line` and Enter.
@@ -334,6 +334,20 @@ fn shows_a_session(cx: &mut TestAppContext) {
         user.clipboard().as_deref() == Some("mark-me")
     });
 
+    // A picture a program sends, and none that it names.
+    user.clears();
+    let picture = "f=24,s=1,v=1,c=4,r=2,q=2;AQID";
+    user.types(&format!("printf '\\033_Ga=T,i=5,t=f,{picture}\\033\\\\'"));
+    user.types(&format!("printf '\\033_Ga=T,i=6,{picture}\\033\\\\'"));
+    user.sees("the picture", |user| !user.screen.pictures().is_empty());
+    let pictures = user.screen.pictures();
+    assert!(
+        matches!(&pictures[..], [(place, Shown::Picture(_))] if (place.cols, place.rows) == (4, 2)),
+        "{pictures:?}"
+    );
+    user.types("clear");
+    user.sees("no picture", |user| user.screen.pictures().is_empty());
+
     // A link clicked with Ctrl opens, as in a terminal, and by itself none.
     user.types("echo https://example.com/in-the-session");
     user.sees("the link", |user| {
@@ -363,7 +377,7 @@ fn shows_a_session(cx: &mut TestAppContext) {
     assert_eq!(panes(), 2);
 
     let mut again = User::opens_a_window(cx);
-    again.reads("mark-me-now");
+    again.reads("after2clicked");
     assert!(imkr(&["kill-server"]).status.success());
     again.sees("no window", |user| !user.is_open());
 }

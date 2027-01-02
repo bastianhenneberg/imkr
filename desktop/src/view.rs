@@ -1,6 +1,8 @@
 //! The window: paints the grid, hands on keys and mouse, and says why a
 //! session is gone when nobody asked for that.
 
+mod typing;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -9,26 +11,28 @@ use std::time::{Duration, Instant};
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::{
-    BorderStyle, Bounds, ClipboardItem, ContentMask, Context, Corners, Edges, FocusHandle, Font,
-    FontId, FontWeight, Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    BorderStyle, Bounds, ClipboardItem, ContentMask, Context, Corners, Edges, ElementInputHandler,
+    FocusHandle, Font, FontId, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
     ScrollEvent, Styled, TextRun, TextSystem, Window, canvas, div, fill, outline, point, px, quad,
     rgb, size, transparent_black,
 };
-use imkr::embed::event::{Event, KeyEventKind, MouseEventKind};
-use imkr::embed::grid::{FollowedColours, Rgb, TerminalColours};
+use imkr::embed::event::{Event, MouseEventKind};
+use imkr::embed::grid::{FollowedColours, Parser, Rgb, TerminalColours};
 use imkr::embed::plain;
 
 use crate::boxes::{self, Shape, Turn};
+use crate::compose::Composed;
 use crate::fonts::{self, Fonts};
-use crate::keys::{Pressed, pressed};
+use crate::keys::Alt;
+use crate::mouse;
 use crate::mouse::{Cells, Wheel};
 use crate::palette::Palette;
+use crate::pictures::{Place, Shown};
 use crate::runs::{self, Drawn, Row, Span};
 use crate::screen::{Room, Screen, Told};
 use crate::settings::{self, Settings};
 use crate::times::{self, Times};
-use crate::{clipboard, mouse};
 
 /// Between the window's edge and the cells.
 const MARGIN: Pixels = px(8.);
@@ -68,6 +72,12 @@ pub struct View {
     held: Vec<MouseButton>,
     mouse_at: Option<(u16, u16)>,
     wheel: Wheel,
+    alt: Alt,
+    /// What an input method is composing.
+    composed: Option<Rc<Composed>>,
+    /// The session's cursor as painted last, as (row, column). Also while
+    /// its program hides it: input methods show their list there.
+    cursor: (u16, u16),
     title: String,
     /// The session is gone, for this reason.
     over: Option<Message>,
@@ -156,8 +166,13 @@ impl View {
     ) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        cx.observe_window_activation(window, |_, _, cx| cx.notify())
-            .detach();
+        cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.composed = None;
+            }
+            cx.notify();
+        })
+        .detach();
         let mut colours = FollowedColours::default();
         let palette = Palette(colours.changed().unwrap_or(TerminalColours::DARK));
         let (start, over) = match start {
@@ -185,6 +200,9 @@ impl View {
             held: Vec::new(),
             mouse_at: None,
             wheel: Wheel::default(),
+            alt: Alt::of(cfg!(target_os = "macos"), settings.option_as_alt),
+            composed: None,
+            cursor: (0, 0),
             title: String::new(),
             over,
             notice,
@@ -322,6 +340,7 @@ impl View {
                     ],
                     command: None,
                 });
+                self.composed = None;
                 self.name("", window);
                 cx.notify();
             }
@@ -341,49 +360,6 @@ impl View {
     /// listens.
     fn shown(&self) -> bool {
         self.begun && self.over.is_none()
-    }
-
-    fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        if !self.shown() {
-            return;
-        }
-        match pressed(&event.keystroke) {
-            Pressed::Keys(keys) => {
-                if let Some(times) = &self.times {
-                    times.borrow_mut().key();
-                }
-                for mut key in keys {
-                    // A terminal repeats a key that is held as more of them.
-                    key.kind = KeyEventKind::Press;
-                    self.screen.send(Event::Key(key));
-                }
-            }
-            Pressed::Paste => {
-                let text = cx.read_from_clipboard().and_then(|item| item.text());
-                if let Some(text) = text.as_deref().and_then(clipboard::pasted) {
-                    self.paste(text, cx);
-                }
-            }
-            Pressed::Nothing => {}
-        }
-        cx.stop_propagation();
-    }
-
-    fn paste(&mut self, text: String, cx: &mut Context<Self>) {
-        if clipboard::fits(&text) {
-            self.screen.send(Event::Paste(text));
-            return;
-        }
-        self.notice = Some(Message {
-            title: "Too long to paste, click to close".to_owned(),
-            lines: vec![
-                "There is more text on the clipboard than the 16 MB imkr takes at once. Nothing \
-                 was pasted."
-                    .to_owned(),
-            ],
-            command: None,
-        });
-        cx.notify();
     }
 
     fn pointed(&mut self, kind: MouseEventKind, at: (u16, u16), held: gpui_kit::Modifiers) {
@@ -579,16 +555,23 @@ impl Render for View {
             font,
             fonts: Rc::clone(&self.fonts),
             palette: self.palette,
+            composed: self.composed.clone(),
             active: window.is_window_active(),
             times: self.times.clone(),
         };
+        let focus = self.focus.clone();
         let shown = self.over.is_none().then(|| {
             canvas(
                 |_, _, _| (),
                 move |bounds, (), window, cx| {
                     hear_mouse(&this, window);
-                    picture.paint(bounds.origin, window);
-                    this.update(cx, Self::ready_fonts);
+                    let typing = ElementInputHandler::new(bounds, this.clone());
+                    window.handle_input(&focus, typing, cx);
+                    let cursor = picture.paint(bounds.origin, window);
+                    this.update(cx, |this, cx| {
+                        this.cursor_is(cursor, window);
+                        this.ready_fonts(cx);
+                    });
                 },
             )
             .absolute()
@@ -651,50 +634,162 @@ struct Picture {
     font: Measured,
     fonts: Rc<RefCell<Fonts>>,
     palette: Palette,
+    composed: Option<Rc<Composed>>,
     active: bool,
     times: Option<Rc<RefCell<Times>>>,
 }
 
+/// Why there is no picture, if so, as a screen of one row and `cols`
+/// columns.
+fn note(shown: &Shown, cols: u16) -> Option<Parser> {
+    let Shown::Refused(why) = shown else {
+        return None;
+    };
+    let mut row = Parser::new(1, cols.max(1), 0);
+    // Clear of the frame.
+    let room = usize::from(cols).saturating_sub(2);
+    let said: String = why.says().chars().take(room).collect();
+    row.process(format!(" {said}").as_bytes());
+    Some(row)
+}
+
 impl Picture {
-    fn paint(&self, window_at: Point<Pixels>, window: &mut Window) {
+    /// Says where the cursor is, shown or not.
+    fn paint(&self, window_at: Point<Pixels>, window: &mut Window) -> (u16, u16) {
         let began = Instant::now();
         let origin = window_at + point(self.font.margin, self.font.margin);
         let system = Arc::clone(window.text_system());
         let mut fonts = self.fonts.borrow_mut();
         fonts.fit(self.font.choice.size, self.font.cell.width);
-        let (rows, cursor, drawn) = self.screen.look(|grid, drawn| {
-            let cursor = (!grid.hide_cursor()).then(|| grid.cursor_position());
-            let (count, _) = grid.size();
+        let mut line = |grid: &Parser, row, cursor| {
+            runs::row(grid, row, &self.palette, cursor, |text, room, face| {
+                fonts.pick(text, room, face, &*system)
+            })
+        };
+        let (rows, cursor, hidden, cols, drawn) = self.screen.look(|grid, drawn| {
+            let (cursor, hidden) = (grid.cursor_position(), grid.hide_cursor());
+            let (count, cols) = grid.size();
             let rows: Vec<Row> = (0..count)
                 .map(|row| {
-                    let here = cursor.filter(|at| self.active && at.0 == row);
-                    let here = here.map(|at| at.1);
-                    runs::row(grid, row, &self.palette, here, |text, room, face| {
-                        fonts.pick(text, room, face, &*system)
-                    })
+                    let here = self.active && !hidden && cursor.0 == row;
+                    line(grid, row, here.then_some(cursor.1))
                 })
                 .collect();
-            (rows, cursor, drawn)
+            (rows, cursor, hidden, cols, drawn)
         });
+        let pictures = self.screen.pictures();
+        let pictures: Vec<(Place, Shown, Option<Row>)> = pictures
+            .into_iter()
+            .map(|(place, shown)| {
+                let note = note(&shown, place.cols.min(cols));
+                (place, shown, note.map(|note| line(&note, 0, None)))
+            })
+            .collect();
+        let composed = self.composed.as_deref();
+        let composed = composed.map(|text| (text, line(text.row(), 0, None)));
         let cell = self.font.cell;
         for (i, row) in (0u16..).zip(&rows) {
             let at = point(origin.x, origin.y + cell.height * f32::from(i));
             self.paint_row(row, at, &fonts, window);
         }
+        let all = size(
+            cell.width * f32::from(cols),
+            cell.height * f32::from(u16::try_from(rows.len()).unwrap_or(u16::MAX)),
+        );
+        let all = ContentMask {
+            bounds: Bounds::new(origin, all),
+        };
+        window.with_content_mask(Some(all), |window| {
+            for (place, shown, note) in &pictures {
+                self.paint_picture(*place, shown, note.as_ref(), origin, &fonts, window);
+            }
+        });
         // Without the keyboard the cursor is a frame.
-        if let Some((row, col)) = cursor.filter(|_| !self.active) {
-            let at = point(
-                origin.x + cell.width * f32::from(col),
-                origin.y + cell.height * f32::from(row),
-            );
+        let (row, col) = cursor;
+        let left = |col: u16| origin.x + cell.width * f32::from(col);
+        let top = origin.y + cell.height * f32::from(row);
+        if !self.active && !hidden {
             window.paint_quad(outline(
-                Bounds::new(at, cell),
+                Bounds::new(point(left(col), top), cell),
                 colour(self.palette.0.cursor),
                 BorderStyle::Solid,
             ));
         }
+        if let Some((text, row)) = &composed {
+            let place = text.place(col, cols);
+            let room = Bounds::new(
+                point(left(place.col), top),
+                size(cell.width * f32::from(place.width), cell.height),
+            );
+            self.paint_composed(text, row, place.hidden, room, &fonts, window);
+        }
         if let Some(times) = &self.times {
             times.borrow_mut().painted(began, drawn);
+        }
+        cursor
+    }
+
+    /// A frame instead, with `note`, if there is no picture to paint.
+    fn paint_picture(
+        &self,
+        place: Place,
+        shown: &Shown,
+        note: Option<&Row>,
+        origin: Point<Pixels>,
+        fonts: &Fonts,
+        window: &mut Window,
+    ) {
+        let cell = self.font.cell;
+        let along = |length: Pixels, cells: u16| length * f32::from(cells);
+        let room = Bounds::new(
+            origin + point(along(cell.width, place.col), along(cell.height, place.row)),
+            size(
+                along(cell.width, place.cols),
+                along(cell.height, place.rows),
+            ),
+        );
+        if let Shown::Picture(picture) = shown {
+            let picture = Arc::clone(picture);
+            let painted = window.paint_image(room, room, Corners::default(), picture, 0, false);
+            if painted.is_ok() {
+                return;
+            }
+        }
+        window.paint_quad(fill(room, colour(self.palette.0.background)));
+        window.paint_quad(outline(
+            room,
+            colour(self.palette.0.sixteen[8]),
+            BorderStyle::Solid,
+        ));
+        if let Some(note) = note {
+            self.paint_row(note, room.origin, fonts, window);
+        }
+    }
+
+    /// Over what the session has in `room`: `row`, which is `text`, without
+    /// its first `hidden` columns.
+    fn paint_composed(
+        &self,
+        text: &Composed,
+        row: &Row,
+        hidden: u16,
+        room: Bounds<Pixels>,
+        fonts: &Fonts,
+        window: &mut Window,
+    ) {
+        let begins = room.origin.x - self.font.cell.width * f32::from(hidden);
+        window.with_content_mask(Some(ContentMask { bounds: room }), |window| {
+            window.paint_quad(fill(room, colour(self.palette.0.background)));
+            self.paint_row(row, point(begins, room.origin.y), fonts, window);
+        });
+        if let Some(caret) = text.caret() {
+            let at = begins + self.font.cell.width * f32::from(caret);
+            let width = self.font.stroke * 2.;
+            let caret = Bounds::new(
+                point(at.max(room.origin.x), room.origin.y),
+                size(width, room.size.height),
+            );
+            window.paint_quad(fill(caret, colour(self.palette.0.cursor)));
         }
     }
 
@@ -907,8 +1002,9 @@ fn paint_glyph(
 
 #[cfg(test)]
 mod tests {
-    use super::{LONGEST_TITLE, PATIENCE, TITLE, View, uncoloured, window_title};
+    use super::{LONGEST_TITLE, PATIENCE, TITLE, View, note, uncoloured, window_title};
     use crate::FIRST_ROOM;
+    use crate::pictures::{Refused, Shown};
     use crate::screen::{Screen, Told};
     use crate::settings::Settings;
     use futures::channel::mpsc::{UnboundedSender, unbounded};
@@ -920,8 +1016,19 @@ mod tests {
     use imkr::embed::event::{Event, KeyCode, MouseButton as Button, MouseEventKind};
     use std::sync::Arc;
 
+    /// It takes a screen of its own, and there may be 1024 pictures.
+    #[test]
+    fn a_picture_that_is_shown_has_no_note() {
+        let image = gpui_kit::RenderImage::new(Vec::new());
+        assert!(note(&Shown::Picture(Arc::new(image)), 20).is_none());
+        let refused = Shown::Refused(Refused::NamesAFile);
+        let said = |cols| note(&refused, cols).unwrap().contents();
+        assert_eq!(said(40).trim(), Refused::NamesAFile.says());
+        assert_eq!(said(8), " image:");
+    }
+
     /// A window whose client does nothing: the test does it.
-    fn opened(
+    pub(super) fn opened(
         cx: &mut TestAppContext,
     ) -> (
         VisualTestContext,
@@ -942,13 +1049,13 @@ mod tests {
     }
 
     /// The session's first picture is there.
-    fn begins(cx: &mut VisualTestContext, tell: &UnboundedSender<Told>) {
+    pub(super) fn begins(cx: &mut VisualTestContext, tell: &UnboundedSender<Told>) {
         tell.unbounded_send(Told::Picture).unwrap();
         cx.run_until_parked();
     }
 
     /// What the session was sent, which then ends.
-    fn sent(screen: &Screen) -> Vec<Event> {
+    pub(super) fn sent(screen: &Screen) -> Vec<Event> {
         screen.close();
         std::iter::from_fn(|| screen.next_event().ok()).collect()
     }
