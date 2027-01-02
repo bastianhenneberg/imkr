@@ -997,39 +997,47 @@ pub fn register_to_send() -> String {
     serde_json::to_string(&change_register(note_self)).unwrap_or_default()
 }
 
-/// What `imkr hosts add NAME` does to the register: the machine is in
-/// again, newer than its removal, at `route` if one is given. Refused for
-/// a machine taken out when another machine asks for it through the gate:
-/// it could be that very one (#2063).
+/// What `imkr hosts add NAME` does: the machine is in the register again,
+/// newer than its removal, and a host here, at `route` if one is given. Refused
+/// for a machine taken out when another machine asks for it through the gate: it
+/// could be that very one (#2063).
 pub fn register_add(name: &str, route: &Route) -> Result<()> {
     let ids = host_ids();
     let id = ids.get(name).map_or("", |h| h.id.as_str());
-    let gated = std::env::var_os(crate::pairing::GATED_ENV).is_some();
-    let typed = !gated && !route.address.is_empty();
+    let gated = std::env::var(crate::pairing::GATED_ENV).ok();
+    let typed = gated.is_none() && !route.address.is_empty();
     let mut done = Ok(());
+    // All of it under the lock: a paired machine could ask while someone here
+    // adds another one by that name, and put its own address in place of that.
     change_register(|entries| {
-        done = add(entries, name, id, route, gated);
+        let may = gated.as_ref().map_or(Ok(()), |id| may_add_itself(name, id));
+        done = may.and_then(|()| add(entries, name, id, route, gated.is_some()));
+        if done.is_err() {
+            return;
+        }
         // Typed here with an address: whatever answers there is the machine
-        // meant, not the one that went by this name so far. Under the lock
-        // still: a server noting the names meanwhile put that one back.
-        if done.is_ok() && typed {
+        // meant, not the one that went by this name so far.
+        if typed {
             forget_id(name);
         }
+        if route.address.is_empty() {
+            return;
+        }
+        note_names(entries.iter());
+        remember_route(name, route.clone());
+        crate::client::remember_host(name);
+        // It stands for no machine until it answers. Only now: before it is a
+        // host, `note_names` has the name go to the one of the register again.
+        if typed {
+            change_names(|names| {
+                names.remove(&folded(name));
+            });
+        }
     });
-    done
-}
-
-/// The host `name`, given here with an address, stands for no machine until it
-/// answers. Called once it is a host: before, `note_names` has the name go to
-/// the machine of the register again. Under the register's lock, as that one
-/// runs.
-pub fn open_name(name: &str) {
-    let _lock = dir()
-        .ok()
-        .and_then(|dir| crate::platform::lock_file(&dir.join("register.lock"), true).ok());
-    change_names(|names| {
-        names.remove(&folded(name));
-    });
+    done?;
+    // Without an address the way is the register's, as it is now.
+    crate::client::remember_host(name);
+    Ok(())
 }
 
 /// `register_add` to `entries`; `id`: what the host `name` is known by here,
@@ -1697,10 +1705,8 @@ pub fn taken_out(name: &str) -> Option<String> {
 /// Says that `name`, taken out `when`, is back in by the user's word, and where
 /// that is: after `hosts rm` the user may have meant another machine by it.
 pub fn say_back(name: &str, when: &str) {
-    let at = match registered_at(name) {
-        Ok(Some(route)) => format!(", at {}", route.address),
-        _ => String::new(),
-    };
+    let route = routes().remove(name);
+    let at = route.map_or_default(|route| format!(", at {}", route.address));
     eprintln!(
         "imkr: {} was taken out {when}: that very machine is back in{at}. For another one: `imkr \
          hosts rm {word}`, then `imkr hosts add {word} ADDRESS`",

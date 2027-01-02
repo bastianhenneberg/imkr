@@ -1701,6 +1701,35 @@ fn what_waits_for_a_machine_taken_out_is_dropped() {
     }
 }
 
+/// bob asks to be q7-nas while the user adds another machine by that name: the
+/// user's word counts, however the two meet.
+#[test]
+fn a_machine_adds_itself_by_no_name_given_away_meanwhile() {
+    let world = World::with("adds-race", &[], |dir| {
+        let entries = serde_json::json!([
+            { "name": "q7-nas", "id": BOB, "at": 1, "address": "100.64.0.5" },
+        ]);
+        known_here(dir, &entries, &[]);
+    });
+    let state = world.dir.join("state/imkr");
+    let lock = std::fs::File::create(state.join("machines/register.lock")).unwrap();
+    lock.lock().unwrap();
+    let asks = std::thread::scope(|scope| {
+        let asks = scope.spawn(|| adds_itself(&world, BOB, "100.64.0.5", "q7-nas"));
+        // By then it waits for the register.
+        std::thread::sleep(Duration::from_secs(1));
+        std::fs::write(state.join("hosts"), "q7-nas\n").unwrap();
+        let typed = serde_json::json!({ "q7-nas": { "address": "100.64.0.7" } });
+        std::fs::write(state.join("host-routes.json"), typed.to_string()).unwrap();
+        std::fs::write(state.join("machines/names.json"), "{}").unwrap();
+        drop(lock);
+        asks.join().unwrap()
+    });
+    assert!(!asks.0, "{}", asks.1);
+    let routes = std::fs::read_to_string(state.join("host-routes.json")).unwrap();
+    assert!(routes.contains("100.64.0.7"), "{routes}");
+}
+
 /// A machine that took a name bob gave up just now is taken out by its id: what
 /// waits for bob is not dropped with it, nor the next one's.
 #[test]

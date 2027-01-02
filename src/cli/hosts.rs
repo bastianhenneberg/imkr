@@ -68,34 +68,20 @@ pub fn hosts(args: &[String]) -> Result<()> {
                     route.address
                 );
             }
-            // This machine would ask that one again and again, with its own
-            // login.
             if let Some(id) = gated {
-                crate::machines::may_add_itself(name, &id)?;
-                // Nor by the name alone, which may lead to another machine
+                // Not by the name alone, which may lead to another machine
                 // that is called so. A host known here stays as it is.
                 if !client::known_hosts().contains(name) {
                     route = crate::machines::login_route(&id, route.user)?;
                 }
             }
-            let typed = std::env::var_os(crate::pairing::GATED_ENV).is_none();
-            let open = typed && !route.address.is_empty();
-            let out = crate::machines::taken_out(name);
+            let out = crate::machines::taken_out(name).filter(|_| route.address.is_empty());
+            if out.is_none() && route.address.is_empty() {
+                crate::machines::say_where(name);
+            }
             crate::machines::register_add(name, &route)?;
-            if route.address.is_empty() {
-                match out {
-                    Some(when) if crate::machines::taken_out(name).is_none() => {
-                        crate::machines::say_back(name, &when);
-                    }
-                    _ => crate::machines::say_where(name),
-                }
-            }
-            if !route.address.is_empty() {
-                crate::machines::remember_route(name, route);
-            }
-            client::remember_host(name);
-            if open {
-                crate::machines::open_name(name);
+            if let Some(when) = out {
+                crate::machines::say_back(name, &when);
             }
             Ok(())
         }
