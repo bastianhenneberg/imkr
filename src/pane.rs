@@ -287,6 +287,21 @@ fn written_between(text: &[String], top: usize, bottom: usize) -> Option<String>
     Some(lines.join("\n").trim().to_owned())
 }
 
+/// What `shows_its_question` saw last, how long ago, and what was so then: after
+/// which output, with which state by the hooks.
+#[derive(Clone, Copy)]
+struct Looked {
+    at: Instant,
+    output: Instant,
+    reported: Option<AgentState>,
+    shows: bool,
+}
+
+/// How long that holds while the screen changes. An agent at work draws all the
+/// time, and a look at a pane of 200x50 takes over a millisecond: ten times a
+/// second in each of ten panes is more than a tenth of a processor.
+const LOOK_AGAIN: Duration = Duration::from_millis(500);
+
 /// How many questions of a turn are kept: more than ever wait at once.
 const ASKED_KEPT: usize = 16;
 
@@ -585,6 +600,7 @@ pub struct Pane {
     /// What its agent asked in this turn, by its hooks, the last one last;
     /// `conversation::shown` has the one that waits.
     pub asked: Vec<Asks>,
+    looked: Cell<Option<Looked>>,
     /// A name the user gave the pane, shown instead of the program.
     pub name: Option<String>,
     /// Whether the question on the screen was answered: input came while it
@@ -1053,6 +1069,7 @@ impl Pane {
             asked: Vec::new(),
             name: None,
             answered: Cell::new(false),
+            looked: Cell::new(None),
             prompts: 0,
             fresh_start: false,
             addressed: Cell::new(false),
@@ -1482,13 +1499,28 @@ impl Pane {
     /// Which question it is need not be told here (`conversation::shown`): a
     /// file to change, an MCP tool and a dialog of another version count too.
     fn shows_its_question(&self) -> bool {
-        !self.asked.is_empty() && {
-            let program = self.program();
-            let screen = self.screen();
-            agent::asks_yes_or_no(program.as_deref(), &screen)
-                || holds_a_dialog_back(&screen)
-                || crate::conversation::shown(&self.asked, &screen).is_some()
+        if self.asked.is_empty() {
+            return false;
         }
+        let (output, reported) = (self.last_output(), self.reported);
+        if let Some(last) = self.looked.get()
+            && last.reported == reported
+            && (last.output == output || last.at.elapsed() < LOOK_AGAIN)
+        {
+            return last.shows;
+        }
+        let program = self.program();
+        let screen = self.screen();
+        let shows = agent::asks_yes_or_no(program.as_deref(), &screen)
+            || holds_a_dialog_back(&screen)
+            || crate::conversation::shown(&self.asked, &screen).is_some();
+        self.looked.set(Some(Looked {
+            at: Instant::now(),
+            output,
+            reported,
+            shows,
+        }));
+        shows
     }
 
     /// What the agent in this pane is doing, `None` without an agent.
@@ -2058,6 +2090,7 @@ impl Pane {
 
     /// Notes what a hook of its agent says it asks, the last one last.
     pub fn note_asked(&mut self, asks: Asks) {
+        self.looked.set(None);
         self.asked.retain(|known| *known != asks);
         self.asked.push(asks);
         let over = self.asked.len().saturating_sub(ASKED_KEPT);
@@ -2082,6 +2115,7 @@ impl Pane {
     #[cfg(test)]
     pub fn show(&self, bytes: &[u8]) {
         self.parser.lock_ok().process(bytes);
+        self.looked.set(None);
     }
 
     /// Types `bytes` into the pane: queued for its program, all or
@@ -2593,6 +2627,41 @@ pub(crate) mod tests {
         }
         assert!(pane.shows_codex());
         pane
+    }
+
+    /// An agent at work draws all the time, and each look costs: it is looked at
+    /// again when half a second is over, or its hooks say something new.
+    #[test]
+    fn a_question_is_looked_for_twice_a_second() {
+        let mut pane = ready_pane_of("sh", "printf 'ready'; read x");
+        let draws = |pane: &Pane, screen: &str| {
+            let screen = format!("\x1b[2J\x1b[H{}", screen.trim_end().replace('\n', "\r\n"));
+            pane.parser.lock_ok().process(screen.as_bytes());
+            *pane.last_output.lock_ok() = Instant::now();
+        };
+        let asks = include_str!("fixtures/claude-2.1.233/helper-narrow.txt");
+        pane.reported = Some(AgentState::Working);
+        draws(&pane, asks);
+        assert!(!pane.shows_its_question(), "its hooks told of none");
+        pane.note_asked(Asks::default());
+        assert!(pane.shows_its_question());
+        draws(&pane, "at work");
+        assert!(pane.shows_its_question(), "not looked at again yet");
+        pane.reported = Some(AgentState::Idle);
+        assert!(!pane.shows_its_question(), "a hook said something");
+        draws(&pane, asks);
+        assert!(!pane.shows_its_question());
+        let long_ago = |pane: &Pane| {
+            let mut looked = pane.looked.get().unwrap();
+            looked.at = looked.at.checked_sub(LOOK_AGAIN).unwrap();
+            pane.looked.set(Some(looked));
+        };
+        long_ago(&pane);
+        assert!(pane.shows_its_question(), "half a second is over");
+        // Not drawn since: nothing can be new.
+        pane.parser.lock_ok().process(b"\x1b[2J");
+        long_ago(&pane);
+        assert!(pane.shows_its_question());
     }
 
     /// Writes an Enter and waits until the pane shows `next`, the last of
