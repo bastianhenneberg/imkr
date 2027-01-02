@@ -1677,6 +1677,33 @@ fn what_waits_for_a_machine_taken_out_is_dropped() {
     }
 }
 
+/// A name its machine gave up is for it no more once it is another one's: a
+/// host here, or after a week the next one's that took it.
+#[test]
+fn a_former_name_is_the_next_ones_in_time() {
+    let (carol, dora) = ("c".repeat(32), "d".repeat(32));
+    let week = 7 * 24 * 3600;
+    let world = World::with("in-time", &[], |dir| {
+        let entries = serde_json::json!([
+            { "name": "bob", "id": BOB, "at": 1 },
+            { "name": "q7-nas", "id": carol, "at": 1 },
+            { "name": "eve", "id": dora, "at": 1 },
+        ]);
+        known_here(dir, &entries, &[("q8-nas", &carol)]);
+        let former = serde_json::json!({
+            "q7-nas": { "id": BOB, "at": now() - week - 1 },
+            "q8-nas": { "id": dora, "at": now() },
+        });
+        let file = dir.join("state/imkr/machines/former-names.json");
+        std::fs::write(file, former.to_string()).unwrap();
+    });
+    let names = ["q7-nas", "q8-nas"];
+    held_here(&world, &names);
+    assert_eq!(takes(&world, BOB, &names), [false; 2]);
+    assert_eq!(takes(&world, &dora, &names), [false; 2]);
+    assert_eq!(takes(&world, &carol, &names), [true; 2]);
+}
+
 /// imkr's own advice led back to the machine just taken out, without a word.
 #[test]
 fn a_machine_taken_out_comes_back_with_a_word() {
