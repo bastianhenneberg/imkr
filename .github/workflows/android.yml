@@ -64,7 +64,7 @@ jobs:
           rustup default "$RUST_VERSION"
           rustup target add aarch64-linux-android x86_64-linux-android
 
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2
+      - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2
         with:
           tool: cargo-ndk
 
