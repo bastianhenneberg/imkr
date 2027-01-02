@@ -125,11 +125,13 @@ class Stand:
 
     def type(self, text):
         """By hand, in a terminal that shows this pane."""
+        before = self.typed()
         tap = subprocess.Popen([BINARY, 'tap', f'{self.name}/0'], env=self.env, text=True, stdin=subprocess.PIPE,
                                stdout=subprocess.DEVNULL)
         tap.stdin.write(json.dumps({'text': text}) + '\n')
         tap.stdin.flush()
-        time.sleep(.4)
+        # `tap` is a moment from it still where the machine is busy.
+        assert until(lambda: len(self.typed()) > len(before)), f'{self.name} never got {text!r}'
         tap.kill()
         tap.wait()
 
