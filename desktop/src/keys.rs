@@ -85,10 +85,16 @@ pub fn pressed(stroke: &Keystroke, alt: Alt) -> Pressed {
     let text = stroke.key_char.clone().unwrap_or_default();
     let keys = match alt {
         Alt::Held if held.alt => typed(&text, KeyModifiers::ALT),
-        Alt::Option if held.alt && held.shift => {
-            typed(&stroke.key.to_uppercase(), KeyModifiers::ALT)
+        Alt::Option if held.alt => {
+            let key = if held.shift {
+                stroke.key.to_uppercase()
+            } else {
+                stroke.key.clone()
+            };
+            // More than one character is the name of a key without any.
+            let one = key.chars().nth(1).is_none();
+            typed(if one { &key } else { "" }, KeyModifiers::ALT)
         }
-        Alt::Option if held.alt => typed(&stroke.key, KeyModifiers::ALT),
         _ if text.chars().all(char::is_control) => return Pressed::Nothing,
         _ => return Pressed::Text(text),
     };
@@ -272,6 +278,10 @@ mod tests {
         }
         let capital = one(KeyCode::Char('L'), M::ALT.union(M::SHIFT));
         assert_eq!(press(Alt::Option, "l", "as", "ﬂ"), capital);
+        // The name of a key that has no character is not typed out.
+        for held in ["a", "as"] {
+            assert_eq!(press_with(Alt::Option, held, "f25", None), Pressed::Nothing);
+        }
         assert_eq!(Alt::of(true, false), Alt::Writes);
         assert_eq!(Alt::of(true, true), Alt::Option);
         // Linux has no such key, whatever the settings say.

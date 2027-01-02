@@ -54,6 +54,8 @@ option_as_alt = true               # for a Mac, see below
 
 On a Mac, Option writes the character the layout has there, `@` or `[` on a German keyboard. Then it is
 no Alt: `Alt+1`…`9` for marks do not work. With `option_as_alt = true` it is one, and writes nothing.
+While a Japanese or Chinese input method is on, a Mac gives it the keys with Option first, so there
+Option probably writes a character all the same. That is not tested.
 
 Colours are those of the Omarchy theme imkr follows, or of the theme set in imkr.
 
