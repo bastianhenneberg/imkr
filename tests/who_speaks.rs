@@ -1262,9 +1262,15 @@ fn nothing_goes_by_itself_to_a_name_of_the_ssh_config() {
         assert!(status.wait().unwrap().success());
     };
     let hook = |event: &str| format!(r#"{{"hook_event_name":"{event}","prompt":"go"}}"#);
-    bee(&["status", "working"], &hook("UserPromptSubmit"));
-    bee(&["status", "idle"], &hook("Stop"));
+    // A turn that is over before the server first looks at the pane is none to
+    // report: then the next one is.
+    let mut turn: Option<Instant> = None;
     until("what the agent did waits for its keeper", || {
+        if turn.is_none_or(|at| at.elapsed() > Duration::from_secs(13)) {
+            bee(&["status", "working"], &hook("UserPromptSubmit"));
+            bee(&["status", "idle"], &hook("Stop"));
+            turn = Some(Instant::now());
+        }
         world.imkr(&["outbox"]).contains("bee bee")
     });
     bee(&["status", "blocked"], &hook("Notification"));
