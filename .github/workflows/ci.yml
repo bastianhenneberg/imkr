@@ -32,7 +32,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: tests
         run: cargo test --workspace --locked --no-fail-fast
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2
+      - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2
         with:
           tool: cargo-deny,cargo-shear
       - name: cargo deny
@@ -92,7 +92,7 @@ jobs:
       - name: tests
         working-directory: desktop
         run: cargo test --locked --no-fail-fast
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2
+      - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2
         if: runner.os == 'Linux'
         with:
           tool: cargo-deny,cargo-shear
