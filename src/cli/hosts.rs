@@ -71,10 +71,7 @@ pub fn hosts(args: &[String]) -> Result<()> {
             // This machine would ask that one again and again, with its own
             // login.
             if let Some(id) = gated {
-                if !crate::machines::is_its_own(name, &id) {
-                    bail!("a paired machine makes only itself known here, not {name}");
-                }
-                crate::machines::host_name(name)?;
+                crate::machines::may_add_itself(name, &id)?;
                 // Nor by the name alone, which may lead to another machine
                 // that is called so. A host known here stays as it is.
                 if !client::known_hosts().contains(name) {

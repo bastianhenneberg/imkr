@@ -1198,12 +1198,15 @@ fn a_machine_called_like_another_one_is_asked_where_it_is() {
     assert!(asked().lines().count() > before);
     assert!(!asked().contains(&format!(" {third} ")), "{}", asked());
 
-    // One the user typed an address for stays there.
+    // One the user typed an address for stays there, and is its only once it
+    // answers as it.
     let world = named("like-typed", third);
     world.imkr(&["hosts", "add", third, "100.64.0.7", "--user", "me"]);
     let routes = read(&world, "host-routes.json");
     let out = add(&world, Some(own)).arg(third).output().unwrap();
-    assert!(out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(said.contains("has not answered yet"), "{said}");
     assert!(routes.contains("100.64.0.7"), "{routes}");
     assert_eq!(read(&world, "host-routes.json"), routes);
 
@@ -1507,6 +1510,69 @@ fn held_here(world: &World, names: &[&str]) {
         });
         std::fs::write(dir.join(format!("{to}.json")), message.to_string()).unwrap();
     }
+}
+
+/// `imkr hosts add` by the machine `login`, which comes from `address`: whether
+/// it is done, and what is said.
+fn adds_itself(world: &World, login: &str, address: &str, name: &str) -> (bool, String) {
+    let out = command(&world.dir, env!("CARGO_BIN_EXE_imkr"))
+        .env("IMKR_GATED", login)
+        .env("SSH_CONNECTION", format!("{address} 50000 100.64.0.1 22"))
+        .args(["hosts", "add", name])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    (out.status.success(), said)
+}
+
+/// A machine that took the name of another one made itself the host of that
+/// name with `hosts add`, and got what waits for the other.
+#[test]
+fn a_machine_adds_itself_by_no_name_of_another_one() {
+    let carol = "c".repeat(32);
+    let renamed = serde_json::json!([{ "name": "bob", "id": BOB, "at": now() }]);
+    // bob still has the name, or gave it up just now.
+    for (session, gives_up) in [("adds-held", false), ("adds-given", true)] {
+        let world = World::with(session, &[], |dir| {
+            let entries = serde_json::json!([
+                { "name": "q7-nas", "id": BOB, "at": 1 },
+                { "name": "q7-nas", "id": carol, "at": 1 },
+            ]);
+            known_here(dir, &entries, &[]);
+            let names = dir.join("state/imkr/machines/names.json");
+            let first = serde_json::json!({ "q7-nas": BOB });
+            std::fs::write(names, first.to_string()).unwrap();
+            if gives_up {
+                tells(dir, BOB, &renamed);
+            }
+        });
+        held_here(&world, &["q7-nas"]);
+        let (done, said) = adds_itself(&world, &carol, "100.64.0.7", "q7-nas");
+        assert!(!done, "{session}: {said}");
+        let hosts = std::fs::read_to_string(world.dir.join("state/imkr/hosts")).unwrap();
+        assert!(!hosts.contains("q7-nas"), "{session}: {hosts}");
+        assert_eq!(takes(&world, &carol, &["q7-nas"]), [false], "{session}");
+        // bob is not kept out by that, and is the host from then on.
+        let own = if gives_up { "bob" } else { "q7-nas" };
+        for _ in 0..2 {
+            let (done, said) = adds_itself(&world, BOB, "100.64.0.5", own);
+            assert!(done, "{session}: {said}");
+            let ids = serde_json::json!({ own: { "id": BOB } });
+            let file = world.dir.join("state/imkr/machines/ids.json");
+            std::fs::write(file, ids.to_string()).unwrap();
+        }
+        assert_eq!(takes(&world, BOB, &["q7-nas"]), [true], "{session}");
+    }
+    // A host that is it already stays as it is, whoever had the name first.
+    let world = World::with("adds-host", &[], |dir| {
+        let entries = serde_json::json!([{ "name": "q7-nas", "id": BOB, "at": 1 }]);
+        known_here(dir, &entries, &[("q7-nas", BOB)]);
+        let names = dir.join("state/imkr/machines/names.json");
+        let first = serde_json::json!({ "q7-nas": carol });
+        std::fs::write(names, first.to_string()).unwrap();
+    });
+    let (done, said) = adds_itself(&world, BOB, "100.64.0.5", "q7-nas");
+    assert!(done, "{said}");
 }
 
 /// A machine that calls itself by an address does not get what the user sends

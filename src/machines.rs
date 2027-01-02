@@ -1315,6 +1315,27 @@ pub fn is_its_own(name: &str, id: &str) -> bool {
         && (host_ids().get(name).is_some_and(is_it) || !ssh_names(name))
 }
 
+/// Refuses the machine `id`, which asks for it through the gate, as the host
+/// `name` here, unless it is that already: from then on the name is its, with
+/// what waits for it. So only what it may become by itself (`is_free`).
+pub fn may_add_itself(name: &str, id: &str) -> Result<()> {
+    if !is_its_own(name, id) {
+        bail!("a paired machine makes only itself known here, not {name}");
+    }
+    host_name(name)?;
+    if is_host(name) && host_ids().get(name).is_some_and(|known| known.id == id) {
+        return Ok(());
+    }
+    its_first(name, id, &register(), &hosts_with_ids(), &first_names())?;
+    if was_anothers(name, id) {
+        bail!(
+            "{name} was the name of another machine here until lately: type `imkr hosts add \
+             {name}` on this machine itself"
+        );
+    }
+    Ok(())
+}
+
 /// What the machine `id` calls itself, by `entries`.
 fn name_in<'a>(entries: &'a [Entry], id: &str) -> Result<&'a str> {
     let Some(own) = entries.iter().find(|e| !id.is_empty() && e.id == id) else {
@@ -1338,11 +1359,7 @@ pub fn name_before_agents(id: &str) -> Result<String> {
     let name = name_in(&entries, id)?;
     let (hosts, first) = (hosts_with_ids(), first_names());
     let free = |name: &str| held_by_another(name, id, &hosts, &first).is_none();
-    let own = if first.contains_key(&folded(name)) && free(name) {
-        Ok(())
-    } else {
-        its_own_name(name, id, &entries, &hosts, &first)
-    };
+    let own = its_first(name, id, &entries, &hosts, &first);
     let own = own.and_then(|()| before_agents(name));
     let own = own.and_then(|name| {
         host_name(name)?;
@@ -1842,6 +1859,21 @@ fn its_own_name(
         Some(another) => bail!(two_of_a_name(name, id, &another)),
         None => Ok(()),
     }
+}
+
+/// The same, or it was the first known by `name`: any machine can call itself
+/// that later.
+fn its_first(
+    name: &str,
+    id: &str,
+    entries: &[Entry],
+    hosts: &[(String, String)],
+    first: &BTreeMap<String, String>,
+) -> Result<()> {
+    if first.contains_key(&folded(name)) && held_by_another(name, id, hosts, first).is_none() {
+        return Ok(());
+    }
+    its_own_name(name, id, entries, hosts, first)
 }
 
 /// What to do about two machines called `name`. Which one is meant is the
