@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Cursor, Read};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use base64::Engine;
@@ -578,8 +579,14 @@ fn from_png(data: &[u8], room: usize) -> Result<RgbaImage, Refused> {
 }
 
 impl Job {
-    /// The picture as GPUI takes it: blue first.
+    /// What comes of it. A picture that makes the reader panic is broken as
+    /// any other: the thread goes on with the next.
     pub fn run(&self) -> Result<Arc<RenderImage>, Refused> {
+        catch_unwind(AssertUnwindSafe(|| self.unpack())).unwrap_or(Err(Refused::Broken))
+    }
+
+    /// The picture as GPUI takes it: blue first.
+    fn unpack(&self) -> Result<Arc<RenderImage>, Refused> {
         let mut picture = self.sent.unpack()?;
         for pixel in picture.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
@@ -1005,6 +1012,26 @@ mod tests {
 
     fn pixel(pictures: &mut Pictures, id: u32, value: u8) {
         send(pictures, &format!("i={id},f=24,s=1,v=1"), &[value; 3]);
+    }
+
+    /// No such picture is known. Without this none would be shown after it,
+    /// and nobody would say so.
+    #[test]
+    fn a_picture_the_reader_panics_at_is_broken_and_the_next_is_shown() {
+        let mut pictures = Pictures::default();
+        let panics = Sent {
+            data: Vec::new(),
+            format: Format::Pixels(usize::MAX),
+            packed: false,
+            size: (1, 2),
+        };
+        pictures.add(1, Ok(panics));
+        put(&mut pictures, 1);
+        pixel(&mut pictures, 2, 5);
+        put(&mut pictures, 2);
+        unpack(&mut pictures);
+        let seen = [Err(Refused::Broken), Ok([5, 5, 5, 255])];
+        assert_eq!(shown(&pictures), seen);
     }
 
     /// One that goes through many pictures is not waited for with each.
