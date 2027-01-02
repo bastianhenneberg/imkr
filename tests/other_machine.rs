@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 struct World {
     dir: PathBuf,
@@ -524,14 +524,34 @@ fn a_paired_machine_goes_on_to_no_third_one() {
             let world = World::new(&format!("no-further-{n}{gate}"), "exit 255");
             world.write_config("hosts = [\"far\"]\n");
             std::fs::write(world.dir.join("brief.md"), "Look at it.\n").unwrap();
-            let mut command = world.command("timeout");
-            command.args(["5", env!("CARGO_BIN_EXE_imkr")]);
+            let mut command = world.command(env!("CARGO_BIN_EXE_imkr"));
             command.args(args.split(' ')).current_dir(&world.dir);
             if !gate.is_empty() {
                 command.env("IMKR_GATED", gate.repeat(32));
             }
-            let out = command.stdin(Stdio::null()).output().unwrap();
-            (world.asked(), format!("{args}: {out:?}"))
+            let said = world.dir.join("said");
+            let out = std::fs::File::create(&said).unwrap();
+            let mut child = command
+                .stdin(Stdio::null())
+                .stdout(out.try_clone().unwrap())
+                .stderr(out)
+                .spawn()
+                .unwrap();
+            // Some of them ask again and again. What is refused ends by itself.
+            let end = Instant::now() + Duration::from_secs(60);
+            let asked = loop {
+                let ended = child.try_wait().unwrap();
+                let asked = world.asked();
+                if ended.is_some() || !asked.is_empty() {
+                    break asked;
+                }
+                assert!(Instant::now() < end, "{args}: neither asked nor ended");
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            let _ = child.kill();
+            let _ = child.wait();
+            let said = std::fs::read_to_string(said).unwrap();
+            (asked, format!("{args}: {said}"))
         })
     };
     std::thread::scope(|scope| {
@@ -572,8 +592,8 @@ fn the_remote_service_reaches_other_machines_whoever_started_it() {
         .spawn()
         .unwrap();
     let mut shown = String::new();
-    let end = std::time::Instant::now() + Duration::from_secs(20);
-    while world.asked().is_empty() && std::time::Instant::now() < end {
+    let end = Instant::now() + Duration::from_secs(20);
+    while world.asked().is_empty() && Instant::now() < end {
         if let Ok(mut line) = std::net::TcpStream::connect(page) {
             shown.clear();
             let _ = write!(
